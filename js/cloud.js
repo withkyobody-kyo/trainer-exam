@@ -5,6 +5,9 @@ const id=()=>crypto.randomUUID(),clone=C.clone,esc=s=>String(s??'').replace(/[&<
 let editSerial=0,suspendPull=0,authBusy=false,tabLocked=false,logoutBusy=false;
 let client,user=null,accessToken=null,box=null,known=new Set(),bridge=null,projection={},timer,running=null,generation=0,ready=false,recovery=false,admin=false,active=[],status='기기에 저장',errorText='',authTab='login',authEmail='',notice='';
 const cacheKey=u=>'trainer.cloud.v1.'+u;
+const OWNER_ADMIN_EMAIL='withkyobody@gmail.com',accountListeners=new Set();
+let adminRequest=0;
+function notifyAccount(){for(const listener of accountListeners){try{listener({id:user?.id||null,email:user?.email||null});}catch{}}}
 const emptyBox=()=>({state:C.fresh(),items:{},queue:[],conflicts:{},receipts:{},seen:[],imported:false});
 const currentScope=(g,owner)=>!tabLocked&&g===generation&&user?.id===owner;
 function requireScope(g,owner){if(!currentScope(g,owner))throw Error('로그인 계정이나 다른 탭의 기록이 변경되었습니다. 현재 계정에서 다시 시도해 주세요.');}
@@ -31,6 +34,20 @@ function saveState(state){
  projection=next;persist();schedule();
 }
 async function rpc(name,args){const {data,error}=await authorized(client.rpc(name,args));if(error)throw error;return data;}
+async function refreshAdmin(){
+ const request=++adminRequest,g=generation,owner=user?.id;admin=false;
+ if(!owner||String(user.email||'').toLowerCase()!==OWNER_ADMIN_EMAIL)return false;
+ try{const info=await rpc('trainer_account_info',{});
+  if(request!==adminRequest||!currentScope(g,owner))return false;
+  admin=info?.isAdmin===true&&info.userId===owner&&String(info.email||'').toLowerCase()===OWNER_ADMIN_EMAIL&&String(user?.email||'').toLowerCase()===OWNER_ADMIN_EMAIL;
+ }catch{}
+ return request===adminRequest&&currentScope(g,owner)&&admin;
+}
+async function adminRpc(name,args={}){
+ const g=generation,owner=user?.id;
+ if(!await refreshAdmin())throw Error('withkyobody@gmail.com 운영자 계정만 검수·수정할 수 있습니다.');
+ requireScope(g,owner);const data=await rpc(name,args);requireScope(g,owner);return data;
+}
 function safeError(e){
  if(!navigator.onLine||/fetch|network|load failed/i.test(e?.message||''))return '인터넷 연결을 확인해 주세요. 이 기기의 임시 기록은 유지됩니다.';
  if(e?.status===401||/jwt|token.*expired/i.test(e?.message||''))return '로그인이 만료되었습니다. 다시 로그인하면 전송을 이어갑니다.';
@@ -265,10 +282,11 @@ async function accountClick(e){
 }
 async function changed(event,session){
  if(event==='PASSWORD_RECOVERY'){recovery=true;}
- const next=session?.user||null;if(!next)recovery=false;accessToken=session?.access_token||null;if(next?.id===user?.id){if(recovery)showAccount();return;}
+ const next=session?.user||null;if(!next)recovery=false;accessToken=session?.access_token||null;if(next?.id===user?.id){const emailChanged=next?.email!==user?.email;user=next;if(emailChanged){admin=false;adminRequest++;notifyAccount();await refreshAdmin();}if(recovery)showAccount();return;}
  clearTimeout(timer);generation++;user=next;admin=false;running=null;suspendPull=0;tabLocked=false;active=[];errorText='';notice='';
  const g=generation,owner=user?.id;
- if(user){try{box=JSON.parse(localStorage.getItem(cacheKey(user.id)))||emptyBox();}catch{box=emptyBox();}projection=C.project(box.state,known);bridge?.apply(clone(box.state),true);report('로그인 · 기록 불러오는 중');await sync();if(!currentScope(g,owner))return;try{const info=await rpc('trainer_account_info',{});if(!currentScope(g,owner))return;admin=info.isAdmin;}catch{} }
+ adminRequest++;notifyAccount();
+ if(user){try{box=JSON.parse(localStorage.getItem(cacheKey(user.id)))||emptyBox();}catch{box=emptyBox();}projection=C.project(box.state,known);bridge?.apply(clone(box.state),true);report('로그인 · 기록 불러오는 중');await sync();if(!currentScope(g,owner))return;await refreshAdmin();}
  else {box=null;projection={};active=[];authEmail='';report('기기에 저장 · 로그인 안 됨');const guest=JSON.parse(localStorage.getItem(guestKey)||'null')||C.fresh();bridge?.apply(guest,true);}
  if(currentScope(g,owner)&&ready&&(document.querySelector('#account-dialog')?.open||recovery))showAccount();
 }
@@ -337,7 +355,8 @@ async function init(questions){
 window.TrainerCloud={init,saveState,submitAnswers,markSeen,sync,showAccount,importState,logout,
  readState:()=>user?clone(box.state):JSON.parse(localStorage.getItem(guestKey)||'null'),
  attach:b=>{bridge=b;if(recovery)showAccount();},
- loggedIn:()=>!!user,accountId:()=>user?.id||null,client:()=>client,isAdmin:()=>admin,
+ loggedIn:()=>!!user,accountId:()=>user?.id||null,accountEmail:()=>user?.email||null,client:()=>client,isAdmin:()=>admin,refreshAdmin,adminRpc,
+ onAccountChange:listener=>{accountListeners.add(listener);return ()=>accountListeners.delete(listener);},
  reset:async exam=>{if(!user)return true;const g=generation,owner=user.id;requireScope(g,owner);if(!await sync())throw Error('동기화를 마친 뒤 초기화해 주세요.');requireScope(g,owner);await rpc('trainer_reset_exam',{p_exam:exam,p_operation:id()});requireScope(g,owner);await pull();requireScope(g,owner);return true;}
 };
 })();

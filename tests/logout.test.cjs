@@ -5,7 +5,7 @@ const root=path.join(__dirname,'..'),source=fs.readFileSync(path.join(root,'js/c
 function deferred(){let resolve;const promise=new Promise(done=>{resolve=done;});return {promise,resolve};}
 function harness({owner='a',admin=false}={}){
  const storage=new Map(),timers=new Map(),server=new Map(),calls=[],signOutCalls=[],pending=[],applied=[],redirects=[];
- let current=owner?{id:owner,email:owner+'@example.invalid'}:null,authCallback,state,sequence=0,dialog,hold=()=>false,signOutResult=async()=>({error:null});
+ let current=owner?{id:owner,email:admin?'withkyobody@gmail.com':owner+'@example.invalid'}:null,authCallback,state,sequence=0,dialog,hold=()=>false,signOutResult=async()=>({error:null});
  const guest=C.fresh();guest.notes.q='로그인 전 기록';storage.set('motionnote.study.v1',JSON.stringify(guest));
  const guestRaw=storage.get('motionnote.study.v1');
  function element(id,dataset={}){return {id,dataset,type:'button',hidden:id==='cloud-logout',disabled:false,textContent:'',open:false,listeners:new Map(),
@@ -20,7 +20,7 @@ function harness({owner='a',admin=false}={}){
  function result(call){
   if(call.name==='select')return {data:copy([...server.values()].filter(item=>item.user_id===call.owner&&item.user_id===call.args.user))};
   if(call.name==='trainer_progress')return {data:{}};
-  if(call.name==='trainer_account_info')return {data:{isAdmin:admin}};
+  if(call.name==='trainer_account_info')return {data:{isAdmin:admin,userId:call.owner,email:admin?'withkyobody@gmail.com':call.owner+'@example.invalid'}};
   if(call.name==='trainer_put_item'){
    const key=call.owner+'/'+call.args.p_key,old=server.get(key);
    const item={user_id:call.owner,item_key:call.args.p_key,revision:(old?.revision||0)+1,body:copy(call.args.p_body)};server.set(key,item);return {data:{status:'saved',item:copy(item)}};
