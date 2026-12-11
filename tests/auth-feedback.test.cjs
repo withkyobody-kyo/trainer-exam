@@ -11,7 +11,7 @@ const form={id:'account-form',querySelector:q=>q==='button[type=submit]'?button:
 const dialog={open:false,addEventListener:(kind,fn)=>handlers[kind]=fn,showModal(){this.open=true;},querySelector:q=>q==='#account-form'?form:q==='#account-feedback'?feedback:null,set innerHTML(v){this.html=v;renderCount++;},get innerHTML(){return this.html;}};
 let dialogCreated=false;
 const document={querySelector:q=>q==='#account-dialog'?(dialogCreated?dialog:null):q==='#account-feedback'?feedback:null,querySelectorAll:()=>[],createElement:()=>{dialogCreated=true;return dialog;},body:{append(){}}};
-const client={auth:{onAuthStateChange(){},getSession:async()=>({data:{session:null}}),signUp:async()=>{requests++;return new Promise(resolve=>pending=resolve);}}};
+const client={auth:{initialize:async()=>({error:null}),onAuthStateChange(){},getSession:async()=>({data:{session:null}}),signUp:async()=>{requests++;return new Promise(resolve=>pending=resolve);}}};
 const context={console,crypto,structuredClone,document,navigator:{onLine:true},localStorage:{getItem:()=>null,setItem(){}},setTimeout:()=>1,clearTimeout(){},FormData:class{get(k){return values[k];}},supabase:{createClient:()=>client}};
 context.window=context;context.addEventListener=()=>{};context.CloudCore=C;context.TRAINER_CLOUD_CONFIG={enabled:true,url:'test',publishableKey:'test-public',publicSignupReady:false,adminEmail:values.email};
 vm.createContext(context);vm.runInContext(fs.readFileSync(path.join(__dirname,'../js/cloud.js'),'utf8'),context);

@@ -28,7 +28,7 @@ function harness(){
   return result;
  }
  const client={
-  auth:{onAuthStateChange:fn=>{authCallback=fn;},getSession:async()=>({data:{session:session()}})},
+  auth:{initialize:async()=>({error:null}),onAuthStateChange:fn=>{authCallback=fn;},getSession:async()=>({data:{session:session()}})},
   rpc:(name,args)=>request(headers=>send(name,args,headers)),
   from:()=>{let user;const chain={select:()=>chain,eq:(key,value)=>{user=value;return chain;},order:()=>chain,range:()=>request(headers=>send('select',{user},headers))};return chain;}
  };
