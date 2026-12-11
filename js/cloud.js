@@ -3,7 +3,7 @@
 const C=window.CloudCore,CFG=window.TRAINER_CLOUD_CONFIG,guestKey='motionnote.study.v1';
 const id=()=>crypto.randomUUID(),clone=C.clone,esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let editSerial=0,suspendPull=0,authBusy=false,tabLocked=false,logoutBusy=false;
-let client,user=null,accessToken=null,box=null,known=new Set(),bridge=null,projection={},timer,running=null,generation=0,ready=false,recovery=false,admin=false,active=[],status='기기에 저장',errorText='',authTab='login',notice='';
+let client,user=null,accessToken=null,box=null,known=new Set(),bridge=null,projection={},timer,running=null,generation=0,ready=false,recovery=false,admin=false,active=[],status='기기에 저장',errorText='',authTab='login',authEmail='',notice='';
 const cacheKey=u=>'trainer.cloud.v1.'+u;
 const emptyBox=()=>({state:C.fresh(),items:{},queue:[],conflicts:{},receipts:{},seen:[],imported:false});
 const currentScope=(g,owner)=>!tabLocked&&g===generation&&user?.id===owner;
@@ -178,7 +178,8 @@ function showAccount(){
  if(user&&!recovery){
   d.innerHTML=`<div class="card-head"><h2>내 계정과 동기화</h2>${close}</div><p class="account-email">${esc(user.email)}</p><p class="note ${errorText?'warning':''}">${esc(status)}${errorText?'<br>'+esc(errorText):''}</p>${messageHTML()}<div class="data-actions"><button class="btn" data-cloud="sync">지금 동기화</button><button class="btn secondary" data-cloud="logout">로그아웃</button>${admin?'<a class="btn secondary" href="./admin.html">운영자 문항 통계 ↗</a>':''}</div><h3>이 브라우저의 기존 기록</h3><p class="helper">로그인 전 기록은 자동으로 섞이지 않습니다. 가져온 풀이 횟수는 개인 이력에만 반영하며 첫 풀이 통계에서 제외합니다. 재전송은 누적되지 않고, 계정에 있는 북마크·메모·같은 학습 내역을 덮어쓰지 않습니다.</p><button class="btn secondary" data-cloud="import">${box.imported?'기존 기록 다시 확인하여 옮기기':'기존 브라우저 기록 옮기기'}</button><p class="helper">원본 기록은 서버 저장 후에도 이 브라우저에 보관합니다.</p>${Object.entries(box.conflicts).map(([key,c])=>`<section class="conflict"><h3>변경 충돌 · ${esc(key)}</h3><p><b>이 기기</b><br>${esc(detail(key,c.local))}</p><p><b>서버</b><br>${esc(detail(key,c.remote?.body))}</p><button class="btn secondary" data-resolve="server" data-key="${esc(key)}">서버 기록 사용</button> <button class="btn" data-resolve="local" data-key="${esc(key)}">내 변경 저장</button></section>`).join('')}${active.length>1?`<h3>진행 중인 다른 학습</h3>${active.map(s=>`<p>${esc(s.label)} · ${Object.keys(s.answers).length}/${s.ids.length} <button class="text-button" data-session="${esc(s.id)}">이어서 풀기</button></p>`).join('')}`:''}<details><summary>저장 정보와 충돌 처리</summary><p>이메일은 로그인에 사용합니다. 문제·시험·과목, 선택한 답, 서버 채점 결과, 응답 시각, 풀이 시간, 학습 모드, 정답·해설 확인 상태, 북마크와 메모, 진행 중인 답안과 완료 기록을 내 계정에 저장합니다. 관리자에게는 개인 이메일·메모 대신 문항별 집계를 제공합니다.</p><p>기록마다 변경 번호를 비교합니다. 같은 메모·북마크·풀이를 다른 기기에서 바꾸면 자동으로 덮어쓰지 않고 선택을 요청합니다. 선택 전 양쪽 내용은 유지하며, 선택 후에도 이 기기에 충돌 백업을 남깁니다. 공유 기기에서는 로그아웃 후 브라우저 데이터를 지우세요.</p><p>직접 불러온 문제는 이 기기에만 보관합니다. 오프라인 응답과 가져온 기존 기록은 첫 풀이 통계에서 제외됩니다. 원문 이미지·해설은 인터넷 연결이 필요할 수 있습니다.</p></details>`;
  }else{
-  d.innerHTML=`<div class="card-head"><h2>${recovery?'새 비밀번호 설정':authTab==='signup'&&!CFG.publicSignupReady?'운영자 계정 만들기':'학습 기록을 계정에 연결'}</h2>${close}</div><p class="subtext">같은 계정으로 PC와 휴대폰에서 학습을 이어가세요.</p>${!recovery?`<div class="account-tabs">${[['login','로그인'],['signup','회원가입'],['reset','비밀번호 찾기']].map(([v,t])=>`<button class="btn ${authTab===v?'':'secondary'}" data-auth-tab="${v}">${t}</button>`).join('')}</div>`:''}${messageHTML()}<p id="account-feedback" class="note warning" role="alert" hidden></p><form id="account-form">${!recovery?`<label>이메일<input name="email" type="email" autocomplete="email" value="${authTab==='signup'&&!CFG.publicSignupReady?esc(CFG.adminEmail):''}" required></label>`:''}${recovery||authTab!=='reset'?`<label>${recovery?'새 비밀번호':'비밀번호'}<input name="password" type="password" autocomplete="${authTab==='login'&&!recovery?'current-password':'new-password'}" minlength="8" required></label>`:''}${authTab==='signup'&&!recovery?'<label class="account-consent"><input type="checkbox" name="consent" required> 이메일과 학습 기록을 계정에 저장하고, 이름 없는 문항 통계에 활용하는 것에 동의합니다.</label>':''}<button class="btn full" type="submit">${recovery?'새 비밀번호 저장':{login:'로그인',signup:'인증 메일 받기',reset:'재설정 메일 받기'}[authTab]}</button></form><p class="helper">${authTab==='signup'?'가입 후 이메일의 인증 링크를 눌러 주세요. ':''}8자 이상의 비밀번호를 사용하세요. 비밀번호는 운영자에게 공개되지 않습니다.</p>`;
+  const help={login:'이메일 인증을 마쳤다면 가입할 때 입력한 비밀번호로 로그인하세요. 인증 링크는 한 번만 사용할 수 있습니다.',signup:'메일의 이메일 인증 버튼을 누르면 가입이 완료됩니다. 이미 가입한 이메일은 로그인 또는 비밀번호 찾기를 이용하세요.',reset:'비밀번호를 잊은 경우에만 재설정 메일을 요청하세요.',resend:'가입했지만 아직 이메일 인증을 마치지 못한 경우에 사용하세요. 가장 최근에 받은 메일의 인증 버튼을 누르세요. 이미 인증했다면 로그인하세요.'};
+  d.innerHTML=`<div class="card-head"><h2>${recovery?'새 비밀번호 설정':authTab==='signup'&&!CFG.publicSignupReady?'운영자 계정 만들기':'학습 기록을 계정에 연결'}</h2>${close}</div><p class="subtext">같은 계정으로 PC와 휴대폰에서 학습을 이어가세요.</p>${!recovery?`<div class="account-tabs">${[['login','로그인'],['signup','회원가입'],['reset','비밀번호 찾기'],['resend','인증 메일 재발송']].map(([v,t])=>`<button class="btn ${authTab===v?'':'secondary'}" data-auth-tab="${v}">${t}</button>`).join('')}</div>`:''}${messageHTML()}<p id="account-feedback" class="note warning" role="alert" hidden></p><form id="account-form">${!recovery?`<label>이메일<input name="email" type="email" autocomplete="email" value="${esc(authEmail||(authTab==='signup'&&!CFG.publicSignupReady?CFG.adminEmail:''))}" required></label>`:''}${recovery||!['reset','resend'].includes(authTab)?`<label>${recovery?'새 비밀번호':'비밀번호'}<input name="password" type="password" autocomplete="${authTab==='login'&&!recovery?'current-password':'new-password'}" minlength="8" required></label>`:''}${authTab==='signup'&&!recovery?'<label class="account-consent"><input type="checkbox" name="consent" required> 이메일과 학습 기록을 계정에 저장하고, 이름 없는 문항 통계에 활용하는 것에 동의합니다.</label>':''}<button class="btn full" type="submit">${recovery?'새 비밀번호 저장':{login:'로그인',signup:'인증 메일 받기',reset:'재설정 메일 받기',resend:'인증 메일 다시 받기'}[authTab]}</button></form><p class="helper">${recovery?'8자 이상의 새 비밀번호를 입력하세요.':help[authTab]}${recovery||['login','signup'].includes(authTab)?' 비밀번호는 8자 이상이며 운영자에게 공개되지 않습니다.':''}</p>`;
  }
  if(!d.open)d.showModal();
 }
@@ -193,8 +194,9 @@ function authFeedback(message,isError=false){
 function authFailure(error){
  if(error?.name==='AbortError'||/abort|timeout/i.test(error?.message||''))return '서버 응답을 확인하지 못했습니다. 메일함을 확인한 뒤 잠시 후 다시 시도해 주세요.';
  if(!navigator.onLine||/fetch|network|load failed/i.test(error?.message||''))return '인터넷 연결을 확인해 주세요. 입력 내용은 이 창에 유지됩니다.';
- const messages={invalid_credentials:'이메일 또는 비밀번호가 일치하지 않습니다.',email_not_confirmed:'이메일 인증을 먼저 완료해 주세요.',over_email_send_rate_limit:'메일 발송 한도에 도달했습니다. 잠시 후 다시 시도해 주세요.',over_request_rate_limit:'요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.',weak_password:'다른 사람이 추측하기 어려운 비밀번호를 사용해 주세요.',email_address_invalid:'이메일 주소 형식을 확인해 주세요.',unexpected_failure:'인증 메일 발송 또는 가입 처리에 실패했습니다. 운영자의 메일 발송 설정을 확인해야 합니다. 입력한 비밀번호를 다시 바꿀 필요는 없습니다.'};
- if(messages[error?.code])return messages[error.code];
+ const messages={invalid_credentials:'이메일 또는 비밀번호가 일치하지 않습니다.',email_not_confirmed:'아직 이메일 인증이 완료되지 않았습니다. 가장 최근에 받은 인증 메일을 확인하거나 인증 메일 재발송을 이용해 주세요.',email_already_confirmed:'이미 이메일 인증이 완료된 계정입니다. 가입할 때 입력한 이메일과 비밀번호로 로그인해 주세요.',user_already_exists:'이미 가입된 이메일입니다. 로그인 또는 비밀번호 찾기를 이용해 주세요.',over_email_send_rate_limit:'메일 발송 한도에 도달했습니다. 잠시 후 다시 시도해 주세요.',over_request_rate_limit:'요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.',weak_password:'다른 사람이 추측하기 어려운 비밀번호를 사용해 주세요.',email_address_invalid:'이메일 주소 형식을 확인해 주세요.',unexpected_failure:'인증 메일 발송 또는 가입 처리에 실패했습니다. 운영자의 메일 발송 설정을 확인해야 합니다. 입력한 비밀번호를 다시 바꿀 필요는 없습니다.'};
+ const code=error?.details?.code||error?.code;
+ if(messages[code])return messages[code];
  if(/sending.*email|smtp|535/i.test(error?.message||''))return '인증 메일을 보내지 못했습니다. 운영자의 메일 발송 설정을 확인해야 합니다.';
  return safeError(error);
 }
@@ -207,6 +209,7 @@ async function authSubmit(event){
  authFeedback('가입·로그인 서버에 요청하고 있습니다. 잠시만 기다려 주세요.');
  try{
   const values=new FormData(form),email=String(values.get('email')||'').trim(),password=String(values.get('password')||'');
+  if(action!=='recovery')authEmail=email;
   if(!client)throw Error('로그인 연결을 준비하지 못했습니다. 페이지를 새로고침해 주세요.');
   if(!navigator.onLine)throw Error('인터넷 연결을 확인해 주세요. 입력 내용은 이 창에 유지됩니다.');
   let r;
@@ -215,10 +218,13 @@ async function authSubmit(event){
   else if(action==='signup'){
    if(!CFG.publicSignupReady&&email.toLowerCase()!==CFG.adminEmail)throw Error('현재 테스트 가입은 '+CFG.adminEmail+' 계정으로 진행해 주세요. 이메일 주소를 확인해 주세요.');
    r=await client.auth.signUp({email,password,options:{emailRedirectTo:CFG.redirectUrl,data:{learning_consent:CFG.consentVersion}}});
-  }else r=await client.auth.resetPasswordForEmail(email,{redirectTo:CFG.redirectUrl});
+  }else if(action==='resend')r=await client.auth.resend({type:'signup',email,options:{emailRedirectTo:CFG.redirectUrl}});
+  else r=await client.auth.resetPasswordForEmail(email,{redirectTo:CFG.redirectUrl});
   if(r.error)throw r.error;
   const passwordInput=form.querySelector('[name="password"]');if(passwordInput)passwordInput.value='';
-  if(action==='signup')authFeedback('✓ 인증 메일 발송 요청이 완료됐습니다. 받은편지함과 스팸함을 확인하고 메일의 인증 링크를 눌러 주세요.');
+  if(action==='signup'&&r.data?.session){await changed('SIGNED_IN',r.data.session);notice='회원가입과 로그인이 완료되었습니다.';showAccount();}
+  else if(action==='signup')authFeedback('✓ 인증 메일 발송 요청이 완료됐습니다. 받은편지함과 스팸함에서 가장 최근 메일의 인증 버튼을 눌러 주세요. 인증 후에도 이 창이 비로그인 상태라면 로그인 탭에서 가입할 때 입력한 비밀번호로 로그인하세요. 이미 가입한 이메일은 로그인 또는 비밀번호 찾기를 이용해 주세요.');
+  else if(action==='resend')authFeedback('✓ 인증 메일 재발송을 요청했습니다. 아직 인증 전인 계정이라면 받은편지함과 스팸함에서 가장 최근 메일을 확인해 주세요. 이미 인증을 마친 계정에는 새 메일이 오지 않을 수 있으니 로그인해 주세요.');
   else if(action==='reset')authFeedback('✓ 비밀번호 재설정 메일을 요청했습니다. 받은 메일의 링크를 눌러 새 비밀번호를 설정해 주세요.');
   else {notice=action==='recovery'?'비밀번호를 변경했습니다.':'로그인했습니다.';showAccount();}
  }catch(error){authFeedback(authFailure(error),true);}
@@ -248,7 +254,7 @@ async function accountClick(e){
  // Native form submission owns this button; menu clicks must not disable or re-render it.
  if(b.type==='submit'&&b.closest('#account-form'))return;
  if((authBusy||logoutBusy)&&b.dataset.cloud!=='close')return;
- if(b.dataset.authTab){authTab=b.dataset.authTab;notice='';showAccount();return;}
+ if(b.dataset.authTab){authEmail=document.querySelector('#account-form [name="email"]')?.value?.trim()||authEmail;authTab=b.dataset.authTab;notice='';showAccount();return;}
  const g=generation,owner=user?.id;
  b.disabled=true;
  try{
@@ -263,7 +269,7 @@ async function changed(event,session){
  clearTimeout(timer);generation++;user=next;admin=false;running=null;suspendPull=0;tabLocked=false;active=[];errorText='';notice='';
  const g=generation,owner=user?.id;
  if(user){try{box=JSON.parse(localStorage.getItem(cacheKey(user.id)))||emptyBox();}catch{box=emptyBox();}projection=C.project(box.state,known);bridge?.apply(clone(box.state),true);report('로그인 · 기록 불러오는 중');await sync();if(!currentScope(g,owner))return;try{const info=await rpc('trainer_account_info',{});if(!currentScope(g,owner))return;admin=info.isAdmin;}catch{} }
- else {box=null;projection={};active=[];report('기기에 저장 · 로그인 안 됨');const guest=JSON.parse(localStorage.getItem(guestKey)||'null')||C.fresh();bridge?.apply(guest,true);}
+ else {box=null;projection={};active=[];authEmail='';report('기기에 저장 · 로그인 안 됨');const guest=JSON.parse(localStorage.getItem(guestKey)||'null')||C.fresh();bridge?.apply(guest,true);}
  if(currentScope(g,owner)&&ready&&(document.querySelector('#account-dialog')?.open||recovery))showAccount();
 }
 function lockTab(){
@@ -278,17 +284,55 @@ function lockTab(){
  const panel=document.querySelector('.cloud-lock > div');
  if(panel){const button=document.createElement('button');button.className='btn secondary';button.textContent='이 탭의 기록 백업';button.addEventListener('click',()=>{const url=URL.createObjectURL(new Blob([JSON.stringify(backup,null,2)],{type:'application/json;charset=utf-8'})),link=document.createElement('a');link.href=url;link.download='trainer-learning-tab-backup.json';document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);});panel.append(button);}
 }
+const authURLKeys=['access_token','refresh_token','expires_in','expires_at','token_type','type','provider_token','provider_refresh_token','error','error_code','error_description'];
+const hasAuthParams=params=>['access_token','refresh_token','error','error_code','error_description'].some(key=>params.has(key));
+function readAuthCallback(){
+ if(!window.location?.href)return null;
+ const url=new URL(window.location.href),hash=new URLSearchParams(url.hash.slice(1));
+ if(!hasAuthParams(hash)&&!hasAuthParams(url.searchParams))return null;
+ // Remember only the flow, never retain or log callback tokens in application state.
+ return {type:url.searchParams.get('type')||hash.get('type')};
+}
+function clearAuthCallback(){
+ const url=new URL(window.location.href),hash=new URLSearchParams(url.hash.slice(1));let changed=false;
+ for(const params of [url.searchParams,hash])if(hasAuthParams(params)){for(const key of authURLKeys)params.delete(key);changed=true;}
+ if(!changed)return;
+ if(hasAuthParams(new URLSearchParams(url.hash.slice(1))))url.hash=hash.toString();
+ window.history.replaceState(window.history.state,'',url.pathname+url.search+url.hash);
+}
+function callbackFailure(error){
+ const code=error?.details?.code||error?.code;
+ if(code==='otp_expired'||/expired|invalid.*token|token.*invalid|one.time token/i.test(error?.message||''))return '인증 링크가 만료되었거나 이미 사용되어 다시 사용할 수 없습니다. 이미 이메일 인증을 마쳤다면 가입할 때 입력한 이메일과 비밀번호로 로그인하세요. 아직 인증 전이라면 인증 메일 재발송에서 새 메일을 요청해 주세요. 비밀번호 재설정 중이었다면 비밀번호 찾기에서 다시 요청하세요.';
+ if(!navigator.onLine||error?.name==='AbortError'||/fetch|network|load failed|timeout/i.test(error?.message||''))return '인증 후 로그인 정보를 받아오지 못했습니다. 인터넷 연결을 확인한 뒤 가입할 때 입력한 이메일과 비밀번호로 로그인해 주세요. 이메일 인증 전이라고 나오면 인증 메일 재발송을 이용하세요.';
+ return '이 링크로 로그인을 완료하지 못했습니다. 이메일 인증을 이미 마쳤다면 가입할 때 입력한 이메일과 비밀번호로 로그인하세요. 아직 인증 전이라면 인증 메일 재발송을 이용해 주세요.';
+}
 async function init(questions){
  known=new Set(questions.map(q=>q.id));window.TrainerBank=new Map(questions.map(q=>[q.id,q]));
  if(!CFG?.enabled||!window.supabase)return;
+ const callback=readAuthCallback();
  client=supabase.createClient(CFG.url,CFG.publishableKey,{global:{fetch:async(url,options={})=>{const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),15000);try{return await fetch(url,{...options,signal:controller.signal});}finally{clearTimeout(timeout);}}},auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true,flowType:'implicit'}});
  // Keep callbacks synchronous; calling Auth methods inside a callback may deadlock the SDK.
  client.auth.onAuthStateChange((event,s)=>{setTimeout(()=>changed(event,s),0);});
- const {data}=await client.auth.getSession();await changed('INITIAL_SESSION',data.session);ready=true;
+ // getSession() does not forward errors returned by URL initialization in this SDK.
+ let session=null,initialError=null;
+ try{const initialized=await client.auth.initialize();initialError=initialized.error;const result=await client.auth.getSession();session=result.data?.session||null;initialError=initialError||result.error;}
+ catch(error){initialError=error;}
+ if(callback?.type==='recovery'&&session&&!initialError)recovery=true;
+ await changed('INITIAL_SESSION',session);ready=true;
  document.querySelector('#cloud-account')?.addEventListener('click',showAccount);document.querySelector('#cloud-logout')?.addEventListener('click',accountClick);paintStatus();
  window.addEventListener('online',()=>sync());window.addEventListener('offline',()=>report(user?'오프라인 · 기기에 임시 저장':'기기에 저장'));
  window.addEventListener('focus',()=>{if(!document.querySelector('#account-dialog')?.open)sync();});
  window.addEventListener('storage',e=>{if(user&&e.key===cacheKey(user.id))lockTab();});
+ if(callback)clearAuthCallback();
+ if(initialError||callback){
+  if(initialError||!session){
+   const message=callback?callbackFailure(initialError):authFailure(initialError);
+   authTab='login';recovery=false;
+   if(user){notice=message+' 현재 로그인된 계정은 아래에서 확인할 수 있습니다.';showAccount();}
+   else {notice='';showAccount();authFeedback(message,true);}
+  }else if(recovery){notice='인증이 완료되었습니다. 새 비밀번호를 입력해 주세요.';showAccount();}
+  else {notice=['signup','email'].includes(callback.type)?'이메일 인증과 로그인이 완료되었습니다. 이제 이 계정에 학습 기록을 저장합니다.':'로그인이 완료되었습니다. 이제 이 계정에 학습 기록을 저장합니다.';showAccount();}
+ }
 }
 window.TrainerCloud={init,saveState,submitAnswers,markSeen,sync,showAccount,importState,logout,
  readState:()=>user?clone(box.state):JSON.parse(localStorage.getItem(guestKey)||'null'),
