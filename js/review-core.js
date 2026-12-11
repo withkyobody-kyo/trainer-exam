@@ -69,7 +69,7 @@ function lastWrongAnswers(state,questions){
  for(const s of sessions)for(const id of s.ids||[]){
   const q=byId.get(id),answer=s.answers?.[id],at=Number(s.finishedAt||s.startedAt)||0;
   if(!q||!answer||s.onlyChecked&&!s.checked?.[id])continue;
-  const verified=Object.prototype.hasOwnProperty.call(s.serverVerdicts||{},id),wrong=verified?s.serverVerdicts[id]===false:q.answer?.length&&!q.answer.includes(answer);
+  const verdicts={...s.localVerdicts,...s.serverVerdicts},verified=Object.prototype.hasOwnProperty.call(verdicts,id),wrong=verified?verdicts[id]===false:q.answer?.length&&!q.answer.includes(answer);
   if(wrong&&at>=(times[id]??-1)){answers[id]=answer;times[id]=at;}
  }
  return answers;

@@ -24,6 +24,7 @@ const ExplanationLibrary=(()=>{
   pending.set(path,task);return task;
  }
  function get(q){
+  if(q.contentRevision)return window.TrainerContent.get(q);
   const path=pathFor(q);
   if(!path)return q.explanation;
   if(files.has(path))return files.get(path)[q.id]||{...q.explanation,loadError:true};
@@ -31,12 +32,13 @@ const ExplanationLibrary=(()=>{
   if(!pending.has(path))load(path).then(()=>document.dispatchEvent(new CustomEvent('explanations-loaded'))).catch(()=>document.dispatchEvent(new CustomEvent('explanations-loaded')));
   return {...q.explanation,loading:true};
  }
- function retry(q){const path=pathFor(q);if(path)failed.delete(path);}
+ function retry(q){if(q.contentRevision){window.TrainerContent.retry(q);return;}const path=pathFor(q);if(path)failed.delete(path);}
  async function materialize(questions){
-  const paths=[...new Set(questions.map(pathFor).filter(Boolean))];
+  const paths=[...new Set(questions.filter(q=>!q.contentRevision).map(pathFor).filter(Boolean))];
   await Promise.all(paths.map(load));
+  const reviewed=new Map(await Promise.all(questions.filter(q=>q.contentRevision).map(async q=>[q.id,await window.TrainerContent.load(q)])));
   return questions.map(q=>{
-   const path=pathFor(q);const explanation=path?files.get(path)?.[q.id]:q.explanation;
+   const path=pathFor(q);const explanation=reviewed.get(q.id)||(path?files.get(path)?.[q.id]:q.explanation);
    if(!explanation)throw Error(`해설을 찾지 못했습니다: ${q.id}`);
    return {...q,explanation:structuredClone(explanation)};
   });

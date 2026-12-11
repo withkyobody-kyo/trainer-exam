@@ -7,7 +7,7 @@ const merged=C.materialize(C.fresh(),{'bookmark:q':{item_key:'bookmark:q',body:{
 assert.equal(merged.state.notes.q,'PC 메모');assert.equal(merged.state.session.answers.q,2);assert.equal(merged.state.session.deadline,123);
 const storage=new Map(),events={},server=new Map(),attempts=new Map();let current={id:'user-a',email:'a@example.invalid'},authCB,failAfterAttempt=false;
 const copy=x=>JSON.parse(JSON.stringify(x));
-const client={auth:{onAuthStateChange:f=>{authCB=f;},getSession:async()=>({data:{session:{user:current}}}),signOut:async()=>{current=null;authCB('SIGNED_OUT',null);return{};}},from:()=>{const chain={select:()=>chain,eq:(k,u)=>{chain.owner=u;return chain;},order:()=>chain,range:async()=>({data:copy([...server.values()].filter(x=>x.user_id===chain.owner))})};return chain;},rpc:async(name,p)=>{
+const client={auth:{initialize:async()=>({error:null}),onAuthStateChange:f=>{authCB=f;},getSession:async()=>({data:{session:{user:current}}}),signOut:async()=>{current=null;authCB('SIGNED_OUT',null);return{};}},from:()=>{const chain={select:()=>chain,eq:(k,u)=>{chain.owner=u;return chain;},order:()=>chain,range:async()=>({data:copy([...server.values()].filter(x=>x.user_id===chain.owner))})};return chain;},rpc:async(name,p)=>{
  const u=current.id;
  if(name==='trainer_account_info')return {data:{isAdmin:false}};
  if(name==='trainer_progress'){let records={};for(const a of attempts.values())if(a.user===u)records[a.questionId]={attempts:(records[a.questionId]?.attempts||0)+1,correct:0,wrong:1,exam:'health',subject:'test'};return{data:records};}
