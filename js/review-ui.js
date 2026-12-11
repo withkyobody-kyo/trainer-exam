@@ -80,7 +80,7 @@ function startWrong(kind,id){
  if(kind!=='single'){if(wrongSelectMode)rows=rows.filter(q=>wrongSelected.has(q.id));else if(wrongCount!=='all')rows=rows.slice(0,wrongCount);}
  begin(rows.map(q=>q.id),'review','오답 복습');
 }
-function reflectionWrongChoice(q,s){const answer=s?.answers?.[q.id],verified=Object.prototype.hasOwnProperty.call(s?.serverVerdicts||{},q.id);if(answer&&(verified?s.serverVerdicts[q.id]===false:q.answer?.length&&!q.answer.includes(answer)))return answer;return ReviewCore.lastWrongAnswers(state,[q])[q.id]||null;}
+function reflectionWrongChoice(q,s){const answer=s?.answers?.[q.id],verdicts={...s?.localVerdicts,...s?.serverVerdicts},verified=Object.prototype.hasOwnProperty.call(verdicts,q.id);if(answer&&(verified?verdicts[q.id]===false:q.answer?.length&&!q.answer.includes(answer)))return answer;return ReviewCore.lastWrongAnswers(state,[q])[q.id]||null;}
 function reflectionEditor(q,s,e=ExplanationLibrary.get(q)){
  const t=ReviewCore.template(state.notes[q.id]||''),suggested=ReviewCore.suggestions(q,e),wrong=reflectionWrongChoice(q,s),key=String(wrong||'unknown'),r=state.records[q.id]||{},oldChoices=Object.keys(t.wrongReasons).filter(k=>k!==key),intent=t.intent??suggested.intent,wrongText=t.wrongReasons[key]??(wrong?suggested.choices[wrong-1]||'':''),right=t.rightReason??suggested.rightReason;
  const field=(name,value,label,placeholder='',extra='')=>`<label class="wt-field">${label?`<span>${label}</span>`:''}<textarea data-template-field="${name}" data-note-id="${esc(q.id)}" ${extra} rows="2" maxlength="10000" placeholder="${esc(placeholder)}">${esc(value)}</textarea></label>`;

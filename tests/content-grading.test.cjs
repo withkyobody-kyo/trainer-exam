@@ -1,0 +1,14 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),Core=require('../js/core.js');
+const q={id:'q',exam:'health',subject:'test',answer:[1]},state={records:{}};
+const s={answers:{q:1},graded:{}};Core.gradeRecord(state,s,q,1);q.answer=[2];Core.gradeRecord(state,s,q,2);
+assert.equal(state.records.q.attempts,1);assert.equal(Core.summarize([q],s.answers,s.localVerdicts).correct,1);
+const unknown={...q,id:'missing',answer:null},ungraded={answers:{missing:2},graded:{}};
+Core.gradeRecord(state,ungraded,unknown,1);unknown.answer=[2];Core.gradeRecord(state,ungraded,unknown,2);
+assert.equal(state.records.missing,undefined);assert.equal(Core.summarize([unknown],ungraded.answers,ungraded.localVerdicts).ungraded,1);
+assert.equal(Core.summarize([q],s.answers,{...s.localVerdicts,q:false}).wrong,1);
+const app=fs.readFileSync(require('node:path').join(__dirname,'../js/app.js'),'utf8');
+const check=app.slice(app.indexOf('async function checkAnswer()'),app.indexOf('\nfunction jump'));
+(async()=>{let release,saves=0;const context={Core,cloudAction:false,state:{session:{id:'s',ids:['q'],index:0,answers:{q:1},checked:{},graded:{},mode:'subject'}},BYID:new Map([['q',q]]),BANK:[q],owner:'a',flushTime(){},toast(){},save(){saves++;},render(){},Date,storageMessage:''};context.window={TrainerCloud:{accountId:()=>context.owner,submitAnswers:async()=>{}},TrainerContent:{refresh:()=>new Promise(r=>{release=r;}),notice:()=>''}};vm.createContext(context);vm.runInContext(check,context);
+ const task=context.checkAnswer();await new Promise(r=>setImmediate(r));context.owner='b';context.state.session={id:'s',checked:{}};release();await task;assert.equal(saves,0);assert.deepEqual(context.state.session.checked,{});
+ console.log('PASS: retained guest verdicts, unknown-answer history, server precedence and account switch during content refresh');
+})().catch(e=>{console.error(e);process.exitCode=1;});

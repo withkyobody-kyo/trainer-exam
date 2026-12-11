@@ -23,7 +23,7 @@ const HistoryCore=(()=>{
  }
  function wrongIds(h,byId){return (h?.ids||[]).filter(id=>{
   const q=byId.get(id),answer=h.answers?.[id];if(!q||!answer)return false;
-  if(Object.prototype.hasOwnProperty.call(h.serverVerdicts||{},id))return h.serverVerdicts[id]===false;
+  const verdicts={...h.localVerdicts,...h.serverVerdicts};if(Object.prototype.hasOwnProperty.call(verdicts,id))return verdicts[id]===false;
   return Array.isArray(q.answer)&&q.answer.length>0&&!q.answer.includes(answer);
  });}
  return {periodStart,rows,totals,wrongIds};
