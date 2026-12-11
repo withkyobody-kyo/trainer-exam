@@ -1,12 +1,13 @@
 -- No fixtures survive: test users, content, answers and records all roll back.
 begin;
 do $$
-declare admin_id uuid:=gen_random_uuid(); member_id uuid:=gen_random_uuid(); q text:='qa-content-'||gen_random_uuid();
+declare admin_id uuid; member_id uuid:=gen_random_uuid(); q text:='qa-content-'||gen_random_uuid();
  b jsonb; r jsonb; s jsonb; published jsonb; sid text:=gen_random_uuid()::text; failed boolean; before_version text;
 begin
+ select user_id into admin_id from trainer_private.admins a join auth.users u on u.id=a.user_id where lower(u.email)='withkyobody@gmail.com';
+ if admin_id is null then raise exception 'verified owner required'; end if;
  insert into auth.users(id,email,email_confirmed_at,is_anonymous) values
- (admin_id,'content-admin-'||admin_id||'@example.invalid',now(),false),(member_id,'content-member-'||member_id||'@example.invalid',now(),false);
- insert into trainer_private.admins values(admin_id);
+ (member_id,'content-member-'||member_id||'@example.invalid',now(),false);
  insert into trainer_private.catalog(id,exam,subject,question_type,difficulty,answers,bank_version) values(q,'health','운동생리학','창작 예상문제','하',array[1],'original');
  b:=jsonb_build_object('answer',jsonb_build_array(1),'answerStatus','created','answerReference','시험용 검수 근거','explanation',jsonb_build_object('summary','테스트 해설','choices',jsonb_build_array('보기 1','보기 2','보기 3','보기 4'),'kind','created','status','draft','references','[]'::jsonb));
  perform set_config('request.jwt.claim.sub',member_id::text,true);execute 'set local role authenticated';

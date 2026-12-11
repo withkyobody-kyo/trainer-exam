@@ -1,8 +1,9 @@
 'use strict';
 (async()=>{
  const $=s=>document.querySelector(s),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
- let questions=[],assets={},page=1,selected=null,admin=false,dirty=false,busy=false,editing=false,epoch=0,review=null,original=null;
+ let questions=[],assets={},page=1,selected=null,admin=false,dirty=false,busy=false,editing=false,epoch=0,review=null,original=null,adminOwner=null,permissionSerial=0;
  const form=$('#library-filter'),detail=$('#answer-detail'),status=s=>{$('#library-status').textContent=s;};
+ const canEdit=()=>admin&&adminOwner===TrainerCloud.accountId()&&TrainerCloud.accountEmail()?.toLowerCase()==='withkyobody@gmail.com'&&TrainerCloud.isAdmin();
  const issue=s=>{const el=$('#editor-status');if(el)el.textContent=s;else status(s);};
  const answerLabel=a=>a?.length?'정답 '+a.join(', ')+'번':'정답 미확인 · 채점 제외';
  const title=q=>q.year?`${q.year}년 ${q.subject} ${q.number}번`:q.stem;
@@ -22,13 +23,13 @@
  async function open(q,{force=false}={}){if(!force&&!canLeave())return;const token=++epoch;selected=q;dirty=false;editing=false;review=null;list();detail.innerHTML=questionHTML(q)+'<p role="status">해설을 불러오고 있습니다…</p>';draw(q,token);
   try{await TrainerContent.refresh(questions);if(TrainerContent.notice())throw Error(TrainerContent.notice());const [full]=await ExplanationLibrary.materialize([q]);if(token!==epoch)return;
    original={answer:q.answer,answerStatus:q.source.status,answerReference:q.answerReference||q.source.answerFile||q.source.note||'',explanation:full.explanation};
-   detail.innerHTML=questionHTML(q)+`<div class="section-gap">${q.contentRevision?`<span class="badge green">운영자 검수 공개 · 버전 ${q.contentRevision}</span><p class="helper">공식 출제기관의 인증을 뜻하지 않습니다. 과거 학습 결과는 유지됩니다.</p>`:'<p class="helper">기존 학습 자료입니다. 작성 해설은 공식 해설이 아니며 검토가 필요할 수 있습니다.</p>'}${explanationHTML(original)}</div>${admin?'<div class="data-actions"><button class="btn" id="edit-answer">검수·수정</button></div>':''}`;draw(q,token);list();TrainerCloud.markSeen([q.id]);detail.focus({preventScroll:true});
+   detail.innerHTML=questionHTML(q)+`<div class="section-gap">${q.contentRevision?`<span class="badge green">운영자 검수 공개 · 버전 ${q.contentRevision}</span><p class="helper">공식 출제기관의 인증을 뜻하지 않습니다. 과거 학습 결과는 유지됩니다.</p>`:'<p class="helper">기존 학습 자료입니다. 작성 해설은 공식 해설이 아니며 검토가 필요할 수 있습니다.</p>'}${explanationHTML(original)}</div>${canEdit()?'<div class="data-actions"><button class="btn" id="edit-answer">검수·수정</button></div>':''}`;draw(q,token);list();TrainerCloud.markSeen([q.id]);detail.focus({preventScroll:true});
    history.replaceState(null,'','?q='+encodeURIComponent(q.id));if(matchMedia('(max-width:850px)').matches)detail.scrollIntoView({block:'start',behavior:'smooth'});
   }catch(e){if(token!==epoch)return;detail.innerHTML=questionHTML(q)+`<p class="note warning" role="alert">${esc(e.message)}</p><button class="btn" id="retry-open">다시 불러오기</button>`;draw(q,token);}
  }
  function referenceRow(r={title:'',url:''}){return `<div class="ref-row"><input data-ref-title aria-label="참고 자료 제목" maxlength="500" placeholder="자료 제목" value="${esc(r.title)}"><input data-ref-url type="url" aria-label="참고 자료 주소" maxlength="2000" placeholder="https://…" value="${esc(r.url)}"><button class="btn secondary" type="button" data-remove-ref>삭제</button></div>`;}
- async function edit(){if(busy||!admin||!selected)return;const token=epoch,owner=TrainerCloud.accountId();busy=true;try{
-  const {data,error}=await TrainerCloud.client().rpc('trainer_content_admin_get',{p_question_id:selected.id});if(token!==epoch||owner!==TrainerCloud.accountId())return;if(error)throw Error('운영자 권한과 연결 상태를 확인해 주세요.');review=data;editing=true;editor(data.draft||original);
+ async function edit(){if(busy||!canEdit()||!selected)return;const token=epoch,owner=TrainerCloud.accountId();busy=true;try{
+  const data=await TrainerCloud.adminRpc('trainer_content_admin_get',{p_question_id:selected.id});if(token!==epoch||owner!==TrainerCloud.accountId()||!canEdit())return;review=data;editing=true;editor(data.draft||original);
  }catch(e){issue(e.message);}finally{busy=false;}}
  function editor(b){const q=selected,e=b.explanation;detail.innerHTML=questionHTML(q)+`<form id="content-editor"><h3 class="section-gap">운영자 검수·수정</h3><p class="editor-note">초안 저장은 운영자에게만 보입니다. 검수 완료 후 공개하면 전체 이용자의 정답·해설과 이후 서버 채점에 반영됩니다. 과거 학습 기록은 재채점하지 않습니다.</p><p class="helper">저장 버전 ${review.revision} · 공개 버전 ${review.publishedRevision||'없음'}</p><fieldset><legend>인정 정답 · 복수 선택 가능</legend>${[1,2,3,4].map(n=>`<label><input type="checkbox" name="answer" value="${n}" ${b.answer?.includes(n)?'checked':''}>${n}번</label>`).join('')}</fieldset><label>정답 상태<select name="answerStatus">${(q.type==='창작 예상문제'?[['created','창작 문제 정답']]:[['final','공식 최종 정답'],['preliminary','정답 가안'],['missing','정답 미확인 · 채점 제외']]).map(([v,t])=>`<option value="${v}" ${b.answerStatus===v?'selected':''}>${t}</option>`).join('')}</select></label><label>정답·해설 확인 근거<textarea name="answerReference" maxlength="2000" placeholder="공식 정답표, 교재명·쪽수 또는 확인한 자료의 주소">${esc(b.answerReference)}</textarea></label><label>정답의 근거<textarea name="summary" maxlength="20000" required>${esc(e.summary)}</textarea></label>${[0,1,2,3].map(i=>`<label>${i+1}번 선택지 해설<textarea name="choice${i}" maxlength="10000">${esc(e.choices[i]||'')}</textarea></label>`).join('')}<label>기억할 핵심<textarea name="keyPoint" maxlength="5000">${esc(e.keyPoint||'')}</textarea></label><h3 class="section-gap">참고 자료</h3><div id="editor-references">${(e.references||[]).map(referenceRow).join('')}</div><button class="btn secondary" type="button" id="add-reference">참고 자료 추가</button><label>검수 메모 · 운영자 전용<textarea name="note" maxlength="10000" placeholder="검토한 사항과 수정 이유">${esc(review.note)}</textarea></label><p class="note" id="editor-status" role="status" aria-live="polite">변경 내용을 저장하거나 미리 확인해 주세요.</p><div class="data-actions"><button class="btn secondary" type="button" id="preview-answer">미리보기</button><button class="btn secondary" type="submit">초안 저장</button><button class="btn" type="button" id="publish-answer">검수 완료 후 공개</button><button class="btn secondary" type="button" id="cancel-edit">열람으로 돌아가기</button></div><div id="editor-preview" hidden></div><details class="section-gap"><summary>최근 수정 이력</summary><ul class="review-history">${review.history.map(h=>`<li>버전 ${h.revision} · ${h.action==='publish'?'공개':'초안'} · ${esc(new Date(h.created_at).toLocaleString('ko-KR'))}<p>${esc(h.note)}</p></li>`).join('')||'<li>저장된 이력이 없습니다.</li>'}</ul></details></form>`;draw(q,epoch);$('#content-editor').addEventListener('input',()=>{dirty=true;issue('저장하지 않은 수정 내용이 있습니다.');});$('#content-editor').addEventListener('submit',event=>{event.preventDefault();save(false);});}
  function collect(){const f=$('#content-editor'),e=review.draft?.explanation||original.explanation;const choices=[0,1,2,3].map(i=>f.elements['choice'+i].value);const answer=[...f.querySelectorAll('[name=answer]:checked')].map(el=>Number(el.value));const missing=f.elements.answerStatus.value==='missing';
@@ -38,11 +39,10 @@
   if(body.answer!==null)delete body.explanation.suggestedAnswer;
   return {body,note:f.elements.note.value.trim()};
  }
- async function save(publish){if(busy||!admin||!editing)return;let input;try{input=collect();if(publish&&(!input.body.answerReference||!input.note))throw Error('공개 전 확인 근거와 검수 메모를 입력해 주세요.');}catch(e){issue(e.message);return;}
+ async function save(publish){if(busy||!canEdit()||!editing)return;let input;try{input=collect();if(publish&&(!input.body.answerReference||!input.note))throw Error('공개 전 확인 근거와 검수 메모를 입력해 주세요.');}catch(e){issue(e.message);return;}
   if(publish&&!confirm(`${answerLabel(input.body.answer)}\n검수한 정답·해설을 전체 이용자에게 공개할까요?\n새 풀이부터 적용되며, 과거 학습 결과는 유지됩니다.`))return;
   const owner=TrainerCloud.accountId(),token=epoch,id=selected.id;busy=true;$('#content-editor').inert=true;issue(publish?'검수 내용을 공개하고 있습니다…':'초안을 저장하고 있습니다…');
-  try{const {data,error}=await TrainerCloud.client().rpc('trainer_content_admin_save',{p_question_id:id,p_expected:review.revision,p_body:input.body,p_note:input.note,p_publish:publish});if(token!==epoch||owner!==TrainerCloud.accountId())return;
-   if(error)throw Error(error.code==='42501'?'운영자 권한이 없습니다. 다시 로그인해 주세요.':'저장하지 못했습니다. 입력 내용과 연결 상태를 확인한 후 다시 시도해 주세요.');
+  try{const data=await TrainerCloud.adminRpc('trainer_content_admin_save',{p_question_id:id,p_expected:review.revision,p_body:input.body,p_note:input.note,p_publish:publish});if(token!==epoch||owner!==TrainerCloud.accountId()||!canEdit())return;
    if(data.status==='conflict')throw Error('다른 창에서 먼저 수정했습니다. 현재 입력은 유지됩니다. 내용을 복사한 뒤 열람으로 돌아가 최신 버전을 열어 주세요.');
    review.revision=data.revision;review.publishedRevision=data.publishedRevision;review.draft=input.body;review.note=input.note;dirty=false;
    if(publish){busy=false;await open(selected,{force:true});status('검수한 정답·해설을 공개했습니다. 이용자는 다음 열람·채점 또는 새로고침 시 반영됩니다.');}else issue('초안을 저장했습니다. 전체 이용자에게는 아직 공개되지 않았습니다.');
@@ -58,14 +58,17 @@
  $('#list-pages').addEventListener('click',e=>{const b=e.target.closest('[data-page]');if(b){page=Number(b.dataset.page);list();}});
  form.addEventListener('submit',e=>{e.preventDefault();page=1;list();});form.elements.exam.addEventListener('change',()=>{options();page=1;list();});
  window.addEventListener('beforeunload',e=>{if(dirty||busy){e.preventDefault();e.returnValue='';}});
- async function permission(){const owner=TrainerCloud.accountId();admin=false;
-  if(owner){try{const {data,error}=await TrainerCloud.client().rpc('trainer_account_info');if(owner!==TrainerCloud.accountId())return;admin=!error&&data?.isAdmin===true;}catch{}}
-  status(admin?'운영자 권한이 확인되었습니다. 문제를 열고 검수·수정을 선택하세요.':'정답·해설 열람은 풀이 횟수에 포함되지 않습니다. 열람 뒤 답한 문제는 첫 풀이 통계에서 제외됩니다.');
+ async function permission(){const owner=TrainerCloud.accountId(),request=++permissionSerial;admin=false;adminOwner=null;
+  const allowed=await TrainerCloud.refreshAdmin();if(request!==permissionSerial||owner!==TrainerCloud.accountId())return;
+  admin=allowed;adminOwner=allowed?owner:null;
+  const email=TrainerCloud.accountEmail();status(admin?`현재 로그인: ${email} · 운영자 · 검수·수정 가능`:`${email?'현재 로그인: '+email+' · 일반 회원':'로그인하지 않음'} · 정답·해설 열람 전용`);
+  if(!admin&&editing){epoch++;dirty=false;editing=false;busy=false;review=null;detail.innerHTML='<p>현재 계정에는 검수 권한이 없습니다. 문제를 다시 선택하면 정답·해설을 열람할 수 있습니다.</p>';selected=null;}
   if(selected&&!editing&&!dirty)open(selected,{force:true});
  }
+ TrainerCloud.onAccountChange(()=>{permissionSerial++;epoch++;admin=false;adminOwner=null;dirty=false;editing=false;busy=false;review=null;detail.innerHTML='<p>계정이 변경되었습니다. 문제를 다시 선택해 주세요.</p>';selected=null;setTimeout(permission,0);});
+
  try{const files=await Promise.all(['health','sports','page-assets','exam-config'].map(async name=>{const r=await fetch('./data/'+name+'.json');if(!r.ok)throw Error('문제 자료를 불러오지 못했습니다.');return r.json();}));questions=[...files[0],...files[1]];assets=files[2];Core.validateImport(questions,[],files[3],assets);
   await TrainerCloud.init(questions);await TrainerContent.refresh(questions);options();list();await permission();
-  let account=TrainerCloud.accountId();TrainerCloud.client().auth.onAuthStateChange((event,session)=>{const next=session?.user?.id||null;if(next===account)return;account=next;epoch++;admin=false;dirty=false;editing=false;busy=false;review=null;detail.innerHTML='<p>계정이 변경되었습니다. 문제를 다시 선택해 주세요.</p>';selected=null;setTimeout(permission,100);});
   const q=questions.find(q=>q.id===new URL(location.href).searchParams.get('q'));if(q){form.elements.exam.value=q.exam;options();await open(q,{force:true});}
  }catch(e){status(e.message);detail.innerHTML='<p class="note warning">연결을 확인한 뒤 새로고침해 주세요. 기존 학습 기록은 변경하지 않았습니다.</p>';}
 })();

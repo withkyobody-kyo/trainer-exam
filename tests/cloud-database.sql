@@ -64,8 +64,8 @@ begin
  body:=body||jsonb_build_object('answers',jsonb_build_object(q,answer),'completed',true,'summary',jsonb_build_object('correct',999));
  v:=public.trainer_put_item(gen_random_uuid(),'session:'||sid,1,body);
  if (v->'item'->'body'->'summary'->>'correct')::int<>1 or (v->'item'->'body'->'summary'->>'total')::int<>1 then raise exception 'client result summary was trusted';end if;
- execute 'reset role';insert into trainer_private.admins values(a);
- perform set_config('request.jwt.claim.sub',a::text,true);execute 'set local role authenticated';
+ execute 'reset role';
+ perform set_config('request.jwt.claim.sub',(select user_id::text from trainer_private.admins a join auth.users u on u.id=a.user_id where lower(u.email)='withkyobody@gmail.com'),true);execute 'set local role authenticated';
  stats:=public.trainer_admin_stats('health',null,null,null);
  select value into v from jsonb_array_elements(stats->'rows') where value->>'question_id'=q;
  if (v->>'respondents')::int<>1 or (v->>'repeat_count')::int<>1 or(v->>'first_rate')::numeric<>100 then raise exception 'first/repeat aggregates wrong: %',v;end if;
