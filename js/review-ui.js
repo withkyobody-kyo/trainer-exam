@@ -97,7 +97,7 @@ function updateReflectionField(el){
  const id=el.dataset.noteId;try{state.notes[id]=ReviewCore.updateTemplate(state.notes[id]||'',el.dataset.templateField,el.value,el.dataset.key);el.removeAttribute('aria-invalid');const origin=el.closest('.wt-answer')?.querySelector('.wt-origin');if(origin)origin.textContent=el.dataset.templateField==='wrongReason'?'내가 정리한 이유':'내가 정리한 근거';if(el.dataset.templateField==='intent')el.closest('.wt-content').querySelector('.wt-hint').textContent='내가 정리한 핵심입니다.';if($('#note-save-status'))$('#note-save-status').textContent='저장 중…';saveReflection();}
  catch(error){el.setAttribute('aria-invalid','true');if($('#note-save-status'))$('#note-save-status').textContent='저장되지 않음 · 내용을 줄여 주세요';toast(error.message);}
 }
-function saveReflection(){clearTimeout(saveTimer);saveTimer=setTimeout(()=>{const ok=save();if($('#note-save-status'))$('#note-save-status').textContent=ok?($('[data-template-field][aria-invalid="true"]')?'일부 내용 미저장 · 내용을 줄여 주세요':window.TrainerCloud?.loggedIn()?'기기에 저장 · 전송 상태는 상단 확인':'✓ 저장됨'):'저장하지 못했어요';},250);}
+function saveReflection(){clearTimeout(saveTimer);saveTimer=setTimeout(saveNoteNow,250);}
 document.addEventListener('click',e=>{
  const b=e.target.closest('button');if(!b||b.disabled)return;
  if(b.dataset.wrongStatus){listFilter=b.dataset.wrongStatus;wrongFilterChanged();$$('[data-wrong-status]').find(x=>x.dataset.wrongStatus===listFilter)?.focus();}
@@ -122,7 +122,7 @@ document.addEventListener('change',e=>{const el=e.target;
  if(el.id==='wrong-count-select'){wrongCount=el.value==='all'?'all':Number(el.value);render();$('#wrong-count-select')?.focus();}
 });
 document.addEventListener('input',e=>{const el=e.target;
- if(el.id==='wrong-search'){listSearch=el.value;const pos=el.selectionStart;wrongFilterChanged('#wrong-search');try{$('#wrong-search').setSelectionRange(pos,pos);}catch(_){}}
+ if(el.id==='wrong-search')updateSearch(el,e);
  if(el.dataset.templateField)updateReflectionField(el);
 });
 document.addEventListener('toggle',e=>{if(e.target.id==='wrong-original')wrongOriginalOpen=e.target.open;},true);

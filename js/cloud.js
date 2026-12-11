@@ -68,14 +68,32 @@ async function drain(){
  }
  report('서버 저장 완료');return true;
 }
+function hasDraft(state){return C.diff(projection,C.project(state,known)).length>0;}
+function sameData(a,b){
+ if(a===b)return true;
+ if(!a||!b||typeof a!=='object'||typeof b!=='object'||Array.isArray(a)!==Array.isArray(b))return false;
+ const keys=Object.keys(a);
+ return keys.length===Object.keys(b).length&&keys.every(key=>Object.prototype.hasOwnProperty.call(b,key)&&sameData(a[key],b[key]));
+}
+function sameViewState(a,b){
+ const comparable=state=>{const next={...state};if(next.session){next.session={...next.session};delete next.session.lastTick;}return next;};
+ return sameData(comparable(a),comparable(b));
+}
 async function pull(){
  const g=generation,owner=user?.id,serial=editSerial,token=accessToken;if(!owner||tabLocked||box.queue.length||suspendPull)return;
+ // A form can have a newer draft before its debounced save reaches the cloud queue.
+ if(bridge?.isEditing?.()||hasDraft(bridge?.read?.()||box.state))return;
  const items={};let offset=0;
  for(;;){const {data,error}=await authorized(client.from('trainer_items').select('item_key,revision,body,updated_at').eq('user_id',owner).order('item_key').range(offset,offset+999),token);if(!currentScope(g,owner))return;if(error)throw error;for(const x of data)items[x.item_key]=x;if(data.length<1000)break;offset+=1000;}
  const records=await rpc('trainer_progress',{});
  if(!currentScope(g,owner)||box.queue.length||serial!==editSerial||suspendPull)return;
- box.items=items;const result=C.materialize(box.state,items,records,known);box.state=result.state;active=result.active;
- projection=C.project(box.state,known);persist();bridge?.apply(clone(box.state));
+ const live=bridge?.read?.()||box.state;
+ if(bridge?.isEditing?.()||hasDraft(live))return;
+ const result=C.materialize(live,items,records,known);
+ if(result.state.session?.id===live.session?.id&&live.session?.lastTick!==undefined)result.state.session.lastTick=live.session.lastTick;
+ const changed=!sameViewState(live,result.state);
+ box.items=items;box.state=result.state;active=result.active;
+ projection=C.project(box.state,known);persist();if(changed)bridge?.apply(clone(box.state));
  report('서버 저장 완료');
 }
 async function sync(){
@@ -100,6 +118,8 @@ async function submitAnswers(s,ids,reveal){
  suspendPull++;try{await sync();requireScope(g,owner);if(box.queue.some(o=>o.kind==='attempt'&&o.session===s.id)&&!errorText)await sync();requireScope(g,owner);}finally{if(currentScope(g,owner))suspendPull--;}
  for(const pending of box.queue)if(pending.kind==='attempt'&&pending.session===s.id)pending.online=false;persist();
  s.serverVerdicts??={};for(const a of answers){const receipt=box.receipts[a.id];if(receipt&&Object.prototype.hasOwnProperty.call(receipt,'correct'))s.serverVerdicts[a.questionId]=receipt.correct;}
+ // These submission markers are local edits too; queue them before a later pull can replace the session.
+ const latest=bridge?.read?.()||{...box.state,session:s};if(latest.session?.id===s.id)saveState(latest);
  return Object.fromEntries(answers.map(a=>[a.questionId,box.receipts[a.id]||null]));
 }
 function markSeen(ids){

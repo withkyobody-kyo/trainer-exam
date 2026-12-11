@@ -5,7 +5,7 @@ window.TRAINER_CLOUD_CONFIG=Object.freeze({
  url:'https://hhflqeqmlmwhynififwb.supabase.co',
  publishableKey:'sb_publishable_Bgi0raDSJDTmKwAwLP_LzQ_jWZVJKBy',
  redirectUrl:'https://withkyobody-kyo.github.io/trainer-exam/',
- publicSignupReady:false,
+ publicSignupReady:true,
  adminEmail:'withkyobody@gmail.com',
  consentVersion:'2026-11-23'
 });
