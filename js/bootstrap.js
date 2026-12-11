@@ -33,7 +33,7 @@
   window.MotionNoteData={config,questions,assets,validationAssets};
   await window.TrainerCloud?.init(questions);
   await new Promise((resolve,reject)=>{
-   const app=document.createElement('script');app.src='./js/app.js?v=20261123-template-1';
+   const app=document.createElement('script');app.src='./js/app.js?v=20261211-membership-1';
    app.onload=resolve;app.onerror=()=>reject(Error('학습 화면을 불러오지 못했습니다.'));
    document.head.append(app);
   });

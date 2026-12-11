@@ -2,21 +2,26 @@
 'use strict';
 const C=window.CloudCore,CFG=window.TRAINER_CLOUD_CONFIG,guestKey='motionnote.study.v1';
 const id=()=>crypto.randomUUID(),clone=C.clone,esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-let editSerial=0,suspendPull=0,authBusy=false;
-let client,user=null,box=null,known=new Set(),bridge=null,projection={},timer,running=null,generation=0,ready=false,recovery=false,admin=false,active=[],status='기기에 저장',errorText='',authTab='login',notice='';
+let editSerial=0,suspendPull=0,authBusy=false,tabLocked=false;
+let client,user=null,accessToken=null,box=null,known=new Set(),bridge=null,projection={},timer,running=null,generation=0,ready=false,recovery=false,admin=false,active=[],status='기기에 저장',errorText='',authTab='login',notice='';
 const cacheKey=u=>'trainer.cloud.v1.'+u;
 const emptyBox=()=>({state:C.fresh(),items:{},queue:[],conflicts:{},receipts:{},seen:[],imported:false});
-function persist(){if(user&&box)localStorage.setItem(cacheKey(user.id),JSON.stringify(box));}
+const currentScope=(g,owner)=>!tabLocked&&g===generation&&user?.id===owner;
+function requireScope(g,owner){if(!currentScope(g,owner))throw Error('로그인 계정이나 다른 탭의 기록이 변경되었습니다. 현재 계정에서 다시 시도해 주세요.');}
+function authorized(request,token=accessToken){return token?request.setHeader('Authorization','Bearer '+token):request;}
+function persist(){if(user&&box&&!tabLocked)localStorage.setItem(cacheKey(user.id),JSON.stringify(box));}
 function report(text,error=''){status=text;errorText=error;paintStatus();}
-function paintStatus(){const e=document.querySelector('#cloud-status');if(e)e.textContent=(user?'☁ ':'● ')+status;const b=document.querySelector('#cloud-account');if(b)b.textContent=user?'내 계정':'로그인 · 동기화';}
-function schedule(){clearTimeout(timer);if(user)timer=setTimeout(()=>sync(),900);}
+function paintStatus(){const e=document.querySelector('#cloud-status');if(e)e.textContent=(user?'☁ ':'● ')+status;const b=document.querySelector('#cloud-account');if(b)b.textContent=user?'내 계정':'로그인 · 회원가입';const label=document.querySelector('#cloud-storage-label');if(label)label.textContent=user?'내 계정에 학습 기록 저장':'내 기기에 자동 저장';}
+function schedule(){clearTimeout(timer);if(user&&!tabLocked)timer=setTimeout(()=>sync(),900);}
 function enqueue(entry){
+ if(tabLocked)throw Error('다른 탭의 기록이 변경되었습니다. 먼저 새로고침해 주세요.');
  const last=box.queue.at(-1);
  if(entry.kind==='item'&&last?.kind==='item'&&last.key===entry.key&&!last.sent){last.body=clone(entry.body);}
  else box.queue.push({...entry,operation:id(),sent:false});
  persist();report('기기에 임시 저장 · 전송 대기');
 }
 function saveState(state){
+ if(tabLocked)return false;
  if(!user){localStorage.setItem(guestKey,JSON.stringify(state));return;}
  editSerial++;box.state=clone(state);const next=C.project(state,known);
  for(const d of C.diff(projection,next)){
@@ -25,7 +30,7 @@ function saveState(state){
  }
  projection=next;persist();schedule();
 }
-async function rpc(name,args){const {data,error}=await client.rpc(name,args);if(error)throw error;return data;}
+async function rpc(name,args){const {data,error}=await authorized(client.rpc(name,args));if(error)throw error;return data;}
 function safeError(e){
  if(!navigator.onLine||/fetch|network|load failed/i.test(e?.message||''))return '인터넷 연결을 확인해 주세요. 이 기기의 임시 기록은 유지됩니다.';
  if(e?.status===401||/jwt|token.*expired/i.test(e?.message||''))return '로그인이 만료되었습니다. 다시 로그인하면 전송을 이어갑니다.';
@@ -33,7 +38,7 @@ function safeError(e){
 }
 async function drain(){
  const g=generation,owner=user?.id;
- if(!owner||!navigator.onLine)return false;
+ if(!owner||!navigator.onLine||tabLocked)return false;
  report('저장 중…');
  while(box.queue.length){
   const op=box.queue[0];if(op.kind==='item'&&box.conflicts[op.key]){report('두 기기의 변경을 확인해 주세요');return false;}
@@ -45,7 +50,7 @@ async function drain(){
    }else if(op.kind==='attempt')value=await rpc('trainer_submit_attempts',{p_session:op.session,p_answers:op.answers,p_online:op.online,p_reveal:op.reveal});
    else if(op.kind==='seen')value=await rpc('trainer_mark_seen',{p_ids:op.ids});
    else if(op.kind==='legacy')value=await rpc('trainer_import_records',{p_records:op.records});
-   if(g!==generation||user?.id!==owner)return false;
+   if(!currentScope(g,owner)||box.queue[0]?.operation!==op.operation)return false;
    if(op.kind==='item'){
     if(value.status==='conflict'){box.conflicts[op.key]={local:op.body,remote:value.item};persist();report('두 기기의 변경을 확인해 주세요');return false;}
     box.items[op.key]=value.item;
@@ -56,7 +61,7 @@ async function drain(){
    if(op.kind==='attempt')for(const a of value)box.receipts[a.id]=a;
    box.queue.shift();persist();
   }catch(e){
-   if(g!==generation)return false;
+   if(!currentScope(g,owner))return false;
    if(op.kind==='attempt')op.online=false;
    persist();report(navigator.onLine?'저장 오류 · 기기 기록 유지':'오프라인 · 기기에 임시 저장',safeError(e));return false;
   }
@@ -64,21 +69,26 @@ async function drain(){
  report('서버 저장 완료');return true;
 }
 async function pull(){
- const g=generation,owner=user?.id,serial=editSerial;if(!owner||box.queue.length||suspendPull)return;
+ const g=generation,owner=user?.id,serial=editSerial,token=accessToken;if(!owner||tabLocked||box.queue.length||suspendPull)return;
  const items={};let offset=0;
- for(;;){const {data,error}=await client.from('trainer_items').select('item_key,revision,body,updated_at').eq('user_id',owner).order('item_key').range(offset,offset+999);if(error)throw error;for(const x of data)items[x.item_key]=x;if(data.length<1000)break;offset+=1000;}
+ for(;;){const {data,error}=await authorized(client.from('trainer_items').select('item_key,revision,body,updated_at').eq('user_id',owner).order('item_key').range(offset,offset+999),token);if(!currentScope(g,owner))return;if(error)throw error;for(const x of data)items[x.item_key]=x;if(data.length<1000)break;offset+=1000;}
  const records=await rpc('trainer_progress',{});
- if(g!==generation||box.queue.length||serial!==editSerial||suspendPull)return;
+ if(!currentScope(g,owner)||box.queue.length||serial!==editSerial||suspendPull)return;
  box.items=items;const result=C.materialize(box.state,items,records,known);box.state=result.state;active=result.active;
  projection=C.project(box.state,known);persist();bridge?.apply(clone(box.state));
  report('서버 저장 완료');
 }
 async function sync(){
+ if(tabLocked)return false;
  if(!user)return true;
  if(running)return running;
- running=(async()=>{try{if(!navigator.onLine){report('오프라인 · 기기에 임시 저장');return false;}if(!await drain())return false;await pull();return true;}catch(e){report('연결 오류 · 기기 기록 유지',safeError(e));return false;}finally{running=null;paintStatus();}})();return running;
+ const g=generation,owner=user.id;
+ const task=Promise.resolve().then(async()=>{try{if(!currentScope(g,owner))return false;if(!navigator.onLine){report('오프라인 · 기기에 임시 저장');return false;}if(!await drain()||!currentScope(g,owner))return false;await pull();return currentScope(g,owner);}catch(e){if(currentScope(g,owner))report('연결 오류 · 기기 기록 유지',safeError(e));return false;}finally{if(running===task){running=null;if(currentScope(g,owner))paintStatus();}}});
+ running=task;return task;
 }
 async function submitAnswers(s,ids,reveal){
+ const g=generation,owner=user?.id;
+ if(tabLocked)throw Error('다른 탭의 기록이 변경되었습니다. 먼저 새로고침해 주세요.');
  if(!user||s.ids.some(q=>!known.has(q)))return {local:true};
  saveState(bridge?.read()||box.state);
  const answers=ids.filter(q=>s.answers[q]&&!s.cloudSubmitted?.[q]).map(q=>({id:s.attemptIds?.[q]||id(),questionId:q,choice:s.answers[q],answeredAt:Date.now(),elapsedMs:Math.round(s.questionTimes?.[q]||0)}));
@@ -87,22 +97,25 @@ async function submitAnswers(s,ids,reveal){
  enqueue({kind:'attempt',session:s.id,answers,online:navigator.onLine&&!s.legacyImported&&!box.queue.some(o=>o.kind==='attempt'||o.kind==='seen'||o.kind==='legacy'),reveal});
  // Persist the fixed attempt IDs before revealing an answer or awaiting a network response.
  box.state.session=clone(s);persist();
- suspendPull++;try{await sync();if(box.queue.some(o=>o.kind==='attempt'&&o.session===s.id)&&!errorText)await sync();}finally{suspendPull--;}
+ suspendPull++;try{await sync();requireScope(g,owner);if(box.queue.some(o=>o.kind==='attempt'&&o.session===s.id)&&!errorText)await sync();requireScope(g,owner);}finally{if(currentScope(g,owner))suspendPull--;}
  for(const pending of box.queue)if(pending.kind==='attempt'&&pending.session===s.id)pending.online=false;persist();
  s.serverVerdicts??={};for(const a of answers){const receipt=box.receipts[a.id];if(receipt&&Object.prototype.hasOwnProperty.call(receipt,'correct'))s.serverVerdicts[a.questionId]=receipt.correct;}
  return Object.fromEntries(answers.map(a=>[a.questionId,box.receipts[a.id]||null]));
 }
 function markSeen(ids){
- if(!user)return;const fresh=ids.filter(q=>known.has(q)&&!box.seen.includes(q));if(!fresh.length)return;
+ if(!user||tabLocked)return;const fresh=ids.filter(q=>known.has(q)&&!box.seen.includes(q));if(!fresh.length)return;
  box.seen.push(...fresh);enqueue({kind:'seen',ids:fresh});schedule();
 }
 async function importGuest(){
+ const g=generation,owner=user?.id;
  const raw=localStorage.getItem(guestKey);if(!raw){notice='옮길 브라우저 기록이 없습니다.';showAccount();return;}
- const legacy=JSON.parse(raw);await importState(legacy);box.imported=true;persist();notice+=(notice?' ':'')+'옮기기 요청을 저장했습니다. 원래 브라우저 기록은 삭제하지 않습니다.';showAccount();
+ const legacy=JSON.parse(raw);await importState(legacy);requireScope(g,owner);box.imported=true;persist();notice+=(notice?' ':'')+'옮기기 요청을 저장했습니다. 원래 브라우저 기록은 삭제하지 않습니다.';showAccount();
 }
 async function importState(legacy){
  if(!user)return false;
+ const g=generation,owner=user.id;requireScope(g,owner);
  if(!await sync())throw Error('먼저 대기 중인 저장과 충돌을 해결해 주세요.');
+ requireScope(g,owner);
  enqueue({kind:'legacy',records:legacy.records||{}});
  const proposed=C.project({...legacy,session:null},known);
  for(const [key,body] of Object.entries(proposed)){
@@ -121,9 +134,10 @@ async function importState(legacy){
    notice='기존 모의고사의 2교시·휴식 기록은 남은 시간을 새로 부여하지 않고 개인 학습 내역으로 보관했습니다.';
   }
  }
- return await sync();
+ const saved=await sync();requireScope(g,owner);return saved;
 }
 async function resolve(key,choice){
+ const g=generation,owner=user?.id;requireScope(g,owner);
  const conflict=box.conflicts[key];if(!conflict)return;
  const localOps=box.queue.filter(o=>o.kind==='item'&&o.key===key),latest=localOps.at(-1)?.body||conflict.local;
  box.queue=box.queue.filter(o=>!(o.kind==='item'&&o.key===key));
@@ -134,7 +148,7 @@ async function resolve(key,choice){
  if(choice==='server'&&key.startsWith('session:')){
   const sid=key.slice(8);box.queue=box.queue.filter(o=>!(o.kind==='attempt'&&o.session===sid));
  }
- box.conflictBackups??=[];box.conflictBackups.push({key,local:latest,remote:conflict.remote,at:Date.now()});persist();await sync();showAccount();
+ box.conflictBackups??=[];box.conflictBackups.push({key,local:latest,remote:conflict.remote,at:Date.now()});persist();await sync();if(currentScope(g,owner))showAccount();
 }
 function detail(key,b){if(!b)return '저장된 기록 없음';if(b.deleted)return '삭제된 기록';if(key.startsWith('note:'))return b.text||'(빈 메모)';if(key.startsWith('bookmark:'))return b.saved?'북마크 저장':'북마크 해제';return `${b.label||'학습'} · ${Object.keys(b.answers||{}).length}/${b.ids?.length||0}문항 응답 · ${b.completed?'완료':(b.index||0)+1+'번에서 진행 중'}`;}
 function messageHTML(){return notice?`<p class="note" role="status">${esc(notice)}</p>`:'';}
@@ -200,20 +214,34 @@ async function accountClick(e){
  if(b.type==='submit'&&b.closest('#account-form'))return;
  if(authBusy&&b.dataset.cloud!=='close')return;
  if(b.dataset.authTab){authTab=b.dataset.authTab;notice='';showAccount();return;}
+ const g=generation,owner=user?.id;
  b.disabled=true;
  try{
   if(b.dataset.resolve)await resolve(b.dataset.key,b.dataset.resolve);
   else if(b.dataset.session){const s=active.find(s=>s.id===b.dataset.session);box.state.session=clone(s);projection=C.project(box.state,known);persist();bridge?.resume(clone(s));document.querySelector('#account-dialog').close();}
   else switch(b.dataset.cloud){case'close':document.querySelector('#account-dialog').close();break;case'sync':await sync();showAccount();break;case'import':await importGuest();break;case'logout':persist();await client.auth.signOut({scope:'local'});break;}
- }catch(e){notice=safeError(e);showAccount();}finally{b.disabled=false;}
+ }catch(e){if(currentScope(g,owner)){notice=safeError(e);showAccount();}}finally{b.disabled=false;}
 }
 async function changed(event,session){
  if(event==='PASSWORD_RECOVERY'){recovery=true;}
- const next=session?.user||null;if(next?.id===user?.id){if(recovery)showAccount();return;}
- generation++;user=next;admin=false;running=null;errorText='';notice='';
- if(user){try{box=JSON.parse(localStorage.getItem(cacheKey(user.id)))||emptyBox();}catch{box=emptyBox();}projection=C.project(box.state,known);bridge?.apply(clone(box.state),true);report('로그인 · 기록 불러오는 중');await sync();try{admin=(await rpc('trainer_account_info',{})).isAdmin;}catch{} }
+ const next=session?.user||null;accessToken=session?.access_token||null;if(next?.id===user?.id){if(recovery)showAccount();return;}
+ clearTimeout(timer);generation++;user=next;admin=false;running=null;suspendPull=0;tabLocked=false;active=[];errorText='';notice='';
+ const g=generation,owner=user?.id;
+ if(user){try{box=JSON.parse(localStorage.getItem(cacheKey(user.id)))||emptyBox();}catch{box=emptyBox();}projection=C.project(box.state,known);bridge?.apply(clone(box.state),true);report('로그인 · 기록 불러오는 중');await sync();if(!currentScope(g,owner))return;try{const info=await rpc('trainer_account_info',{});if(!currentScope(g,owner))return;admin=info.isAdmin;}catch{} }
  else {box=null;projection={};active=[];report('기기에 저장 · 로그인 안 됨');const guest=JSON.parse(localStorage.getItem(guestKey)||'null')||C.fresh();bridge?.apply(guest,true);}
- if(ready&&(document.querySelector('#account-dialog')?.open||recovery))showAccount();
+ if(currentScope(g,owner)&&ready&&(document.querySelector('#account-dialog')?.open||recovery))showAccount();
+}
+function lockTab(){
+ if(tabLocked||!user||!box)return;
+ const snapshot=clone(box);snapshot.state=clone(bridge?.read()||box.state);
+ const backup={kind:'motionnote-backup',version:1,savedAt:new Date().toISOString(),state:snapshot.state};
+ // Keep this tab's pending work apart from the newer shared cache. Never overwrite it on pagehide.
+ try{localStorage.setItem(cacheKey(user.id)+'.recovery.'+id(),JSON.stringify({...backup,cloud:snapshot}));}catch{}
+ tabLocked=true;generation++;clearTimeout(timer);running=null;suspendPull=0;
+ report('다른 탭에서 변경됨 · 새로고침 필요');
+ bridge?.lock('같은 계정의 다른 탭에서 기록을 바꿨습니다. 이 탭의 기록이 필요하면 먼저 백업한 뒤 새로고침해 주세요.');
+ const panel=document.querySelector('.cloud-lock > div');
+ if(panel){const button=document.createElement('button');button.className='btn secondary';button.textContent='이 탭의 기록 백업';button.addEventListener('click',()=>{const url=URL.createObjectURL(new Blob([JSON.stringify(backup,null,2)],{type:'application/json;charset=utf-8'})),link=document.createElement('a');link.href=url;link.download='trainer-learning-tab-backup.json';document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);});panel.append(button);}
 }
 async function init(questions){
  known=new Set(questions.map(q=>q.id));window.TrainerBank=new Map(questions.map(q=>[q.id,q]));
@@ -225,12 +253,12 @@ async function init(questions){
  document.querySelector('#cloud-account')?.addEventListener('click',showAccount);paintStatus();
  window.addEventListener('online',()=>sync());window.addEventListener('offline',()=>report(user?'오프라인 · 기기에 임시 저장':'기기에 저장'));
  window.addEventListener('focus',()=>{if(!document.querySelector('#account-dialog')?.open)sync();});
- window.addEventListener('storage',e=>{if(user&&e.key===cacheKey(user.id)){report('다른 탭에서 변경됨 · 새로고침 필요');bridge?.lock('같은 계정의 다른 탭에서 기록을 바꿨습니다. 새로고침하여 최신 기록을 불러와 주세요.');}});
+ window.addEventListener('storage',e=>{if(user&&e.key===cacheKey(user.id))lockTab();});
 }
 window.TrainerCloud={init,saveState,submitAnswers,markSeen,sync,showAccount,importState,
  readState:()=>user?clone(box.state):JSON.parse(localStorage.getItem(guestKey)||'null'),
  attach:b=>{bridge=b;if(recovery)showAccount();},
- loggedIn:()=>!!user,client:()=>client,isAdmin:()=>admin,
- reset:async exam=>{if(!user)return true;if(!await sync())throw Error('동기화를 마친 뒤 초기화해 주세요.');await rpc('trainer_reset_exam',{p_exam:exam,p_operation:id()});box.queue=[];await pull();return true;}
+ loggedIn:()=>!!user,accountId:()=>user?.id||null,client:()=>client,isAdmin:()=>admin,
+ reset:async exam=>{if(!user)return true;const g=generation,owner=user.id;requireScope(g,owner);if(!await sync())throw Error('동기화를 마친 뒤 초기화해 주세요.');requireScope(g,owner);await rpc('trainer_reset_exam',{p_exam:exam,p_operation:id()});requireScope(g,owner);await pull();requireScope(g,owner);return true;}
 };
 })();
