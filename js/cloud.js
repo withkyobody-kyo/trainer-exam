@@ -2,7 +2,7 @@
 'use strict';
 const C=window.CloudCore,CFG=window.TRAINER_CLOUD_CONFIG,guestKey='motionnote.study.v1';
 const id=()=>crypto.randomUUID(),clone=C.clone,esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-let editSerial=0,suspendPull=0,authBusy=false,tabLocked=false;
+let editSerial=0,suspendPull=0,authBusy=false,tabLocked=false,logoutBusy=false;
 let client,user=null,accessToken=null,box=null,known=new Set(),bridge=null,projection={},timer,running=null,generation=0,ready=false,recovery=false,admin=false,active=[],status='기기에 저장',errorText='',authTab='login',notice='';
 const cacheKey=u=>'trainer.cloud.v1.'+u;
 const emptyBox=()=>({state:C.fresh(),items:{},queue:[],conflicts:{},receipts:{},seen:[],imported:false});
@@ -11,7 +11,7 @@ function requireScope(g,owner){if(!currentScope(g,owner))throw Error('로그인 
 function authorized(request,token=accessToken){return token?request.setHeader('Authorization','Bearer '+token):request;}
 function persist(){if(user&&box&&!tabLocked)localStorage.setItem(cacheKey(user.id),JSON.stringify(box));}
 function report(text,error=''){status=text;errorText=error;paintStatus();}
-function paintStatus(){const e=document.querySelector('#cloud-status');if(e)e.textContent=(user?'☁ ':'● ')+status;const b=document.querySelector('#cloud-account');if(b)b.textContent=user?'내 계정':'로그인 · 회원가입';const label=document.querySelector('#cloud-storage-label');if(label)label.textContent=user?'내 계정에 학습 기록 저장':'내 기기에 자동 저장';}
+function paintStatus(){const e=document.querySelector('#cloud-status');if(e)e.textContent=(user?'☁ ':'● ')+status;const b=document.querySelector('#cloud-account');if(b){b.textContent=user?'내 계정':'로그인 · 회원가입';b.disabled=logoutBusy;}for(const selector of ['#cloud-logout','#account-dialog [data-cloud="logout"]']){const button=document.querySelector(selector);if(button){button.hidden=!user;button.disabled=logoutBusy;button.textContent=logoutBusy?'로그아웃 중…':'로그아웃';}}const label=document.querySelector('#cloud-storage-label');if(label)label.textContent=user?'내 계정에 학습 기록 저장':'내 기기에 자동 저장';}
 function schedule(){clearTimeout(timer);if(user&&!tabLocked)timer=setTimeout(()=>sync(),900);}
 function enqueue(entry){
  if(tabLocked)throw Error('다른 탭의 기록이 변경되었습니다. 먼저 새로고침해 주세요.');
@@ -228,23 +228,38 @@ async function authSubmit(event){
  }
 }
 
+async function logout(){
+ if(!user||logoutBusy||authBusy)return false;
+ const g=generation,owner=user.id;logoutBusy=true;paintStatus();
+ try{
+  // Preserve even a draft whose note-save timer has not fired. Pending writes stay with this account.
+  if(!tabLocked)saveState(bridge?.read?.()||box.state);
+  clearTimeout(timer);
+  const {data,error:sessionError}=await client.auth.getSession();if(sessionError)throw sessionError;
+  if(g!==generation||user?.id!==owner||data.session?.user?.id!==owner)return false;
+  const {error}=await client.auth.signOut({scope:'local'});if(error)throw error;
+  if(g===generation&&user?.id===owner)await changed('SIGNED_OUT',null);
+  if(!user){document.querySelector('#account-dialog')?.close();report('로그아웃됨 · 기기에 저장');if(document.querySelector('#stats-table'))location.replace('./');}
+  return true;
+ }finally{logoutBusy=false;paintStatus();}
+}
 async function accountClick(e){
  const b=e.target.closest('button');if(!b)return;
  // Native form submission owns this button; menu clicks must not disable or re-render it.
  if(b.type==='submit'&&b.closest('#account-form'))return;
- if(authBusy&&b.dataset.cloud!=='close')return;
+ if((authBusy||logoutBusy)&&b.dataset.cloud!=='close')return;
  if(b.dataset.authTab){authTab=b.dataset.authTab;notice='';showAccount();return;}
  const g=generation,owner=user?.id;
  b.disabled=true;
  try{
   if(b.dataset.resolve)await resolve(b.dataset.key,b.dataset.resolve);
   else if(b.dataset.session){const s=active.find(s=>s.id===b.dataset.session);box.state.session=clone(s);projection=C.project(box.state,known);persist();bridge?.resume(clone(s));document.querySelector('#account-dialog').close();}
-  else switch(b.dataset.cloud){case'close':document.querySelector('#account-dialog').close();break;case'sync':await sync();showAccount();break;case'import':await importGuest();break;case'logout':persist();await client.auth.signOut({scope:'local'});break;}
+  else switch(b.dataset.cloud){case'close':document.querySelector('#account-dialog').close();break;case'sync':await sync();showAccount();break;case'import':await importGuest();break;case'logout':await logout();break;}
  }catch(e){if(currentScope(g,owner)){notice=safeError(e);showAccount();}}finally{b.disabled=false;}
 }
 async function changed(event,session){
  if(event==='PASSWORD_RECOVERY'){recovery=true;}
- const next=session?.user||null;accessToken=session?.access_token||null;if(next?.id===user?.id){if(recovery)showAccount();return;}
+ const next=session?.user||null;if(!next)recovery=false;accessToken=session?.access_token||null;if(next?.id===user?.id){if(recovery)showAccount();return;}
  clearTimeout(timer);generation++;user=next;admin=false;running=null;suspendPull=0;tabLocked=false;active=[];errorText='';notice='';
  const g=generation,owner=user?.id;
  if(user){try{box=JSON.parse(localStorage.getItem(cacheKey(user.id)))||emptyBox();}catch{box=emptyBox();}projection=C.project(box.state,known);bridge?.apply(clone(box.state),true);report('로그인 · 기록 불러오는 중');await sync();if(!currentScope(g,owner))return;try{const info=await rpc('trainer_account_info',{});if(!currentScope(g,owner))return;admin=info.isAdmin;}catch{} }
@@ -270,12 +285,12 @@ async function init(questions){
  // Keep callbacks synchronous; calling Auth methods inside a callback may deadlock the SDK.
  client.auth.onAuthStateChange((event,s)=>{setTimeout(()=>changed(event,s),0);});
  const {data}=await client.auth.getSession();await changed('INITIAL_SESSION',data.session);ready=true;
- document.querySelector('#cloud-account')?.addEventListener('click',showAccount);paintStatus();
+ document.querySelector('#cloud-account')?.addEventListener('click',showAccount);document.querySelector('#cloud-logout')?.addEventListener('click',accountClick);paintStatus();
  window.addEventListener('online',()=>sync());window.addEventListener('offline',()=>report(user?'오프라인 · 기기에 임시 저장':'기기에 저장'));
  window.addEventListener('focus',()=>{if(!document.querySelector('#account-dialog')?.open)sync();});
  window.addEventListener('storage',e=>{if(user&&e.key===cacheKey(user.id))lockTab();});
 }
-window.TrainerCloud={init,saveState,submitAnswers,markSeen,sync,showAccount,importState,
+window.TrainerCloud={init,saveState,submitAnswers,markSeen,sync,showAccount,importState,logout,
  readState:()=>user?clone(box.state):JSON.parse(localStorage.getItem(guestKey)||'null'),
  attach:b=>{bridge=b;if(recovery)showAccount();},
  loggedIn:()=>!!user,accountId:()=>user?.id||null,client:()=>client,isAdmin:()=>admin,
