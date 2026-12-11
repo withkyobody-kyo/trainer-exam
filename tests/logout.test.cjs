@@ -28,7 +28,7 @@ function harness({owner='a',admin=false}={}){
   return {data:null};
  }
  function send(name,args,headers){const call={name,args:copy(args),owner:requestOwner(headers)};calls.push(call);if(hold(call))return new Promise(resolve=>pending.push({...call,succeed:()=>resolve(result(call))}));return result(call);}
- const client={auth:{onAuthStateChange(fn){authCallback=fn;},getSession:async()=>({data:{session:session()},error:null}),
+ const client={auth:{initialize:async()=>({error:null}),onAuthStateChange(fn){authCallback=fn;},getSession:async()=>({data:{session:session()},error:null}),
   async signOut(options){const before=current?.id;signOutCalls.push(copy(options));const outcome=await signOutResult();if(!outcome?.error&&current?.id===before){current=null;authCallback('SIGNED_OUT',null);}return outcome;}},
   rpc:(name,args)=>request(headers=>send(name,args,headers)),from(){let user;const chain={select:()=>chain,eq:(key,value)=>{user=value;return chain;},order:()=>chain,range:()=>request(headers=>send('select',{user},headers))};return chain;}};
  const context={console,crypto,structuredClone,document,location:{replace:url=>redirects.push(url)},navigator:{onLine:true},localStorage:{getItem:key=>storage.get(key)||null,setItem:(key,value)=>storage.set(key,value)},
