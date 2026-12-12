@@ -7,7 +7,8 @@ let client,user=null,accessToken=null,box=null,known=new Set(),bridge=null,proje
 const cacheKey=u=>'trainer.cloud.v1.'+u;
 const OWNER_ADMIN_EMAIL='withkyobody@gmail.com',accountListeners=new Set();
 let adminRequest=0;
-function notifyAccount(){for(const listener of accountListeners){try{listener({id:user?.id||null,email:user?.email||null});}catch{}}}
+function paintAdminLink(){const link=document.querySelector('#answer-library-link');if(link)link.hidden=!admin;}
+function notifyAccount(){paintAdminLink();for(const listener of accountListeners){try{listener({id:user?.id||null,email:user?.email||null});}catch{}}}
 const emptyBox=()=>({state:C.fresh(),items:{},queue:[],conflicts:{},receipts:{},seen:[],imported:false});
 const currentScope=(g,owner)=>!tabLocked&&g===generation&&user?.id===owner;
 function requireScope(g,owner){if(!currentScope(g,owner))throw Error('로그인 계정이나 다른 탭의 기록이 변경되었습니다. 현재 계정에서 다시 시도해 주세요.');}
@@ -35,13 +36,13 @@ function saveState(state){
 }
 async function rpc(name,args){const {data,error}=await authorized(client.rpc(name,args));if(error)throw error;return data;}
 async function refreshAdmin(){
- const request=++adminRequest,g=generation,owner=user?.id;admin=false;
+ const request=++adminRequest,g=generation,owner=user?.id;admin=false;paintAdminLink();
  if(!owner||String(user.email||'').toLowerCase()!==OWNER_ADMIN_EMAIL)return false;
  try{const info=await rpc('trainer_account_info',{});
   if(request!==adminRequest||!currentScope(g,owner))return false;
   admin=info?.isAdmin===true&&info.userId===owner&&String(info.email||'').toLowerCase()===OWNER_ADMIN_EMAIL&&String(user?.email||'').toLowerCase()===OWNER_ADMIN_EMAIL;
  }catch{}
- return request===adminRequest&&currentScope(g,owner)&&admin;
+ paintAdminLink();return request===adminRequest&&currentScope(g,owner)&&admin;
 }
 async function adminRpc(name,args={}){
  const g=generation,owner=user?.id;

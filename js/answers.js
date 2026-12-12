@@ -1,7 +1,7 @@
 'use strict';
 (async()=>{
  const $=s=>document.querySelector(s),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
- let questions=[],assets={},page=1,selected=null,admin=false,dirty=false,busy=false,editing=false,epoch=0,review=null,original=null,adminOwner=null,permissionSerial=0;
+ let questions=[],assets={},page=1,selected=null,admin=false,dirty=false,busy=false,editing=false,epoch=0,review=null,original=null,adminOwner=null,permissionSerial=0,initialized=false;
  const form=$('#library-filter'),detail=$('#answer-detail'),status=s=>{$('#library-status').textContent=s;};
  const canEdit=()=>admin&&adminOwner===TrainerCloud.accountId()&&TrainerCloud.accountEmail()?.toLowerCase()==='withkyobody@gmail.com'&&TrainerCloud.isAdmin();
  const issue=s=>{const el=$('#editor-status');if(el)el.textContent=s;else status(s);};
@@ -13,19 +13,19 @@
   form.elements.year.innerHTML='<option value="">전체 연도</option>'+[...new Set(rows.map(q=>q.year).filter(Boolean))].sort((a,b)=>b-a).map(v=>`<option>${v}</option>`).join('');
  }
  function filtered(){const f=Object.fromEntries(new FormData(form)),term=f.search.trim().toLowerCase();return questions.filter(q=>q.exam===f.exam&&(!f.subject||q.subject===f.subject)&&(!f.year||q.year===Number(f.year))&&(!f.type||q.type===f.type)&&(!f.review||(f.review==='published'?q.contentRevision:f.review==='original'?!q.contentRevision:!q.contentRevision&&q.explanation.status==='needs_review'))&&(!term||[q.id,q.stem,q.unit,q.subject,q.year,q.number,...q.choices].join(' ').toLowerCase().includes(term)));}
- function list(){const rows=filtered(),pages=Math.max(1,Math.ceil(rows.length/15));page=Math.min(page,pages);$('#result-count').textContent=rows.length.toLocaleString()+'문항';
+ function list(){if(!canEdit())return;const rows=filtered(),pages=Math.max(1,Math.ceil(rows.length/15));page=Math.min(page,pages);$('#result-count').textContent=rows.length.toLocaleString()+'문항';
   $('#question-list').innerHTML=rows.slice((page-1)*15,page*15).map(q=>`<button type="button" class="question-row" data-question="${esc(q.id)}" aria-current="${selected?.id===q.id}"><small>${esc(q.subject)} · ${q.year||'창작'} · ${q.number}번</small><strong>${esc(title(q))}</strong><small>${q.contentRevision?'운영자 검수 공개':q.explanation.status==='needs_review'?'추가 검토 필요':'기존 자료'} · ${esc(q.id)}</small></button>`).join('')||'<p class="note">조건에 맞는 문제가 없습니다.</p>';
   $('#list-pages').innerHTML=`<button class="btn secondary" data-page="${page-1}" ${page===1?'disabled':''}>이전</button><span>${page} / ${pages}</span><button class="btn secondary" data-page="${page+1}" ${page===pages?'disabled':''}>다음</button>`;
  }
  function explanationHTML(b){const e=b.explanation;return `<p class="note"><strong>${esc(answerLabel(b.answer))}</strong></p>${b.answerStatus==='preliminary'?'<p class="note warning">정답 가안 기준입니다. 최종 정답표와 대조해 주세요.</p>':''}${e.status==='needs_review'?'<p class="note warning">추가 검토가 필요한 해설입니다.</p>':''}<h3>정답의 근거</h3><p class="answer-copy">${esc(e.summary)}</p>${e.choices.length?'<h3>선택지별 해설</h3>'+e.choices.map((t,i)=>`<div class="answer-choice ${b.answer?.includes(i+1)?'correct':''}"><strong>${i+1}번${b.answer?.includes(i+1)?' · 정답':''}</strong><p class="answer-copy">${esc(t)}</p></div>`).join(''):''}${!b.answer&&e.suggestedAnswer?`<p class="note warning">학습용 추정 정답: ${esc(e.suggestedAnswer.join(', '))}번 · 채점에는 사용하지 않습니다.</p>`:''}${e.keyPoint?`<h3>기억할 핵심</h3><p class="answer-copy">${esc(e.keyPoint)}</p>`:''}${e.references?.length?'<h3>참고 자료</h3><ul>'+e.references.map(r=>`<li><a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">${esc(r.title)} ↗</a></li>`).join('')+'</ul>':''}${b.answerReference?`<h3>정답·해설 확인 근거</h3><p class="answer-copy">${esc(b.answerReference)}</p>`:''}`;}
  function questionHTML(q){return `<div class="meta"><span class="badge">${esc(q.type)}</span><span>${esc(q.subject)} · ${esc(q.id)}</span></div><h2>${esc(title(q))}</h2>${q.pageId?'<div class="answer-image"><canvas id="answer-canvas" role="img" aria-label="원문 문제 이미지"></canvas></div>':q.choices.map((t,i)=>`<div class="answer-choice">${i+1}. ${esc(t)}</div>`).join('')}<details class="section-gap"><summary>문제·정답 출처</summary><p class="answer-copy">${esc(q.source.file)}${q.source.answerFile?'\n정답표: '+esc(q.source.answerFile):''}${q.source.note?'\n'+esc(q.source.note):''}</p></details>`;}
  function draw(q,token){if(!q.pageId)return;const canvas=$('#answer-canvas'),img=new Image();img.onload=()=>{if(token!==epoch||!canvas?.isConnected)return;const [x,y,r,b]=q.crop;canvas.width=Math.round((r-x)*img.width);canvas.height=Math.round((b-y)*img.height);canvas.getContext('2d').drawImage(img,x*img.width,y*img.height,canvas.width,canvas.height,0,0,canvas.width,canvas.height);};img.onerror=()=>{if(token===epoch&&canvas?.isConnected)canvas.parentElement.textContent='원문 이미지를 불러오지 못했습니다. 다시 열어 주세요.';};img.src=assets[q.pageId];}
- async function open(q,{force=false}={}){if(!force&&!canLeave())return;const token=++epoch;selected=q;dirty=false;editing=false;review=null;list();detail.innerHTML=questionHTML(q)+'<p role="status">해설을 불러오고 있습니다…</p>';draw(q,token);
-  try{await TrainerContent.refresh(questions);if(TrainerContent.notice())throw Error(TrainerContent.notice());const [full]=await ExplanationLibrary.materialize([q]);if(token!==epoch)return;
+ async function open(q,{force=false}={}){if(!q||!canEdit()||(!force&&!canLeave()))return;const token=++epoch;selected=q;dirty=false;editing=false;review=null;list();detail.innerHTML=questionHTML(q)+'<p role="status">해설을 불러오고 있습니다…</p>';draw(q,token);
+  try{await TrainerContent.refresh(questions);if(token!==epoch||!canEdit())return;if(TrainerContent.notice())throw Error(TrainerContent.notice());const [full]=await ExplanationLibrary.materialize([q]);if(token!==epoch||!canEdit())return;
    original={answer:q.answer,answerStatus:q.source.status,answerReference:q.answerReference||q.source.answerFile||q.source.note||'',explanation:full.explanation};
    detail.innerHTML=questionHTML(q)+`<div class="section-gap">${q.contentRevision?`<span class="badge green">운영자 검수 공개 · 버전 ${q.contentRevision}</span><p class="helper">공식 출제기관의 인증을 뜻하지 않습니다. 과거 학습 결과는 유지됩니다.</p>`:'<p class="helper">기존 학습 자료입니다. 작성 해설은 공식 해설이 아니며 검토가 필요할 수 있습니다.</p>'}${explanationHTML(original)}</div>${canEdit()?'<div class="data-actions"><button class="btn" id="edit-answer">검수·수정</button></div>':''}`;draw(q,token);list();TrainerCloud.markSeen([q.id]);detail.focus({preventScroll:true});
    history.replaceState(null,'','?q='+encodeURIComponent(q.id));if(matchMedia('(max-width:850px)').matches)detail.scrollIntoView({block:'start',behavior:'smooth'});
-  }catch(e){if(token!==epoch)return;detail.innerHTML=questionHTML(q)+`<p class="note warning" role="alert">${esc(e.message)}</p><button class="btn" id="retry-open">다시 불러오기</button>`;draw(q,token);}
+  }catch(e){if(token!==epoch||!canEdit())return;detail.innerHTML=questionHTML(q)+`<p class="note warning" role="alert">${esc(e.message)}</p><button class="btn" id="retry-open">다시 불러오기</button>`;draw(q,token);}
  }
  function referenceRow(r={title:'',url:''}){return `<div class="ref-row"><input data-ref-title aria-label="참고 자료 제목" maxlength="500" placeholder="자료 제목" value="${esc(r.title)}"><input data-ref-url type="url" aria-label="참고 자료 주소" maxlength="2000" placeholder="https://…" value="${esc(r.url)}"><button class="btn secondary" type="button" data-remove-ref>삭제</button></div>`;}
  async function edit(){if(busy||!canEdit()||!selected)return;const token=epoch,owner=TrainerCloud.accountId();busy=true;try{
@@ -48,7 +48,7 @@
    if(publish){busy=false;await open(selected,{force:true});status('검수한 정답·해설을 공개했습니다. 이용자는 다음 열람·채점 또는 새로고침 시 반영됩니다.');}else issue('초안을 저장했습니다. 전체 이용자에게는 아직 공개되지 않았습니다.');
   }catch(e){issue(e.message);}finally{busy=false;if(token===epoch&&$('#content-editor'))$('#content-editor').inert=false;}
  }
- detail.addEventListener('click',event=>{const b=event.target.closest('button');if(!b||busy)return;
+ detail.addEventListener('click',event=>{const b=event.target.closest('button');if(!b||busy||!canEdit())return;
   if(b.id==='edit-answer')edit();if(b.id==='retry-open'){ExplanationLibrary.retry(selected);open(selected,{force:true});}if(b.id==='cancel-edit')open(selected);if(b.id==='publish-answer')save(true);
   if(b.id==='add-reference'){if(detail.querySelectorAll('.ref-row').length>=20){issue('참고 자료는 20개까지 추가할 수 있습니다.');return;}$('#editor-references').insertAdjacentHTML('beforeend',referenceRow());dirty=true;}
   if(b.hasAttribute('data-remove-ref')){b.closest('.ref-row').remove();dirty=true;}
@@ -58,17 +58,21 @@
  $('#list-pages').addEventListener('click',e=>{const b=e.target.closest('[data-page]');if(b){page=Number(b.dataset.page);list();}});
  form.addEventListener('submit',e=>{e.preventDefault();page=1;list();});form.elements.exam.addEventListener('change',()=>{options();page=1;list();});
  window.addEventListener('beforeunload',e=>{if(dirty||busy){e.preventDefault();e.returnValue='';}});
- async function permission(){const owner=TrainerCloud.accountId(),request=++permissionSerial;admin=false;adminOwner=null;
+ function lock(){epoch++;admin=false;adminOwner=null;dirty=false;editing=false;busy=false;review=null;original=null;selected=null;$('#answer-library').hidden=true;$('#library-access').hidden=false;$('#question-list').replaceChildren();$('#list-pages').replaceChildren();$('#result-count').textContent='';detail.replaceChildren();}
+ async function permission(){const owner=TrainerCloud.accountId(),request=++permissionSerial;lock();status('현재 계정의 운영자 권한을 확인하고 있습니다…');
+  await TrainerCloud.sync();if(request!==permissionSerial||owner!==TrainerCloud.accountId())return;
   const allowed=await TrainerCloud.refreshAdmin();if(request!==permissionSerial||owner!==TrainerCloud.accountId())return;
   admin=allowed;adminOwner=allowed?owner:null;
-  const email=TrainerCloud.accountEmail();status(admin?`현재 로그인: ${email} · 운영자 · 검수·수정 가능`:`${email?'현재 로그인: '+email+' · 일반 회원':'로그인하지 않음'} · 정답·해설 열람 전용`);
-  if(!admin&&editing){epoch++;dirty=false;editing=false;busy=false;review=null;detail.innerHTML='<p>현재 계정에는 검수 권한이 없습니다. 문제를 다시 선택하면 정답·해설을 열람할 수 있습니다.</p>';selected=null;}
-  if(selected&&!editing&&!dirty)open(selected,{force:true});
+  const email=TrainerCloud.accountEmail();status(admin?`현재 로그인: ${email} · 운영자 · 열람·검수·수정 가능`:`${email?'현재 로그인: '+email+' · 일반 회원':'로그인하지 않음'} · 이 페이지는 운영자만 이용할 수 있습니다.`);
+  if(!admin)return;
+  try{await TrainerContent.refresh(questions);if(request!==permissionSerial||!canEdit())return;options();list();$('#answer-library').hidden=false;$('#library-access').hidden=true;detail.innerHTML='<p>목록에서 문제를 선택해 주세요.</p>';
+   const q=questions.find(q=>q.id===new URL(location.href).searchParams.get('q'));if(q){form.elements.exam.value=q.exam;options();await open(q,{force:true});}
+  }catch(e){if(request!==permissionSerial)return;lock();status(e.message);}
  }
- TrainerCloud.onAccountChange(()=>{permissionSerial++;epoch++;admin=false;adminOwner=null;dirty=false;editing=false;busy=false;review=null;detail.innerHTML='<p>계정이 변경되었습니다. 문제를 다시 선택해 주세요.</p>';selected=null;setTimeout(permission,0);});
+ $('#library-login').addEventListener('click',()=>TrainerCloud.showAccount());
+ TrainerCloud.onAccountChange(()=>{permissionSerial++;lock();status('계정이 변경되어 운영자 권한을 다시 확인합니다.');if(initialized)setTimeout(permission,0);});
 
  try{const files=await Promise.all(['health','sports','page-assets','exam-config'].map(async name=>{const r=await fetch('./data/'+name+'.json');if(!r.ok)throw Error('문제 자료를 불러오지 못했습니다.');return r.json();}));questions=[...files[0],...files[1]];assets=files[2];Core.validateImport(questions,[],files[3],assets);
-  await TrainerCloud.init(questions);await TrainerContent.refresh(questions);options();list();await permission();
-  const q=questions.find(q=>q.id===new URL(location.href).searchParams.get('q'));if(q){form.elements.exam.value=q.exam;options();await open(q,{force:true});}
- }catch(e){status(e.message);detail.innerHTML='<p class="note warning">연결을 확인한 뒤 새로고침해 주세요. 기존 학습 기록은 변경하지 않았습니다.</p>';}
+  await TrainerCloud.init(questions);initialized=true;await permission();
+ }catch(e){lock();status(e.message);}
 })();
